@@ -53,7 +53,9 @@ all. The subject's C, ST and O are copied from the root, as the root's `policy_s
   years begin, that is within 3 years of issue.
 - **Renewal:** run the script again with a new `SUBCA_NAME` (e.g. `app-cluster-ca-2029`), then
   point the Terraform unit at it. The root's database refuses a second certificate with the same
-  subject, and `SUBCA_CN` defaults to one built from the name.
+  subject, and `SUBCA_CN` defaults to one built from the name. The step-by-step procedure,
+  including reissuing the certificates signed by the old sub-CA:
+  [ansible/docs/cert-manager-sub-ca-renewal.md](../../ansible/docs/cert-manager-sub-ca-renewal.md).
 
 ## Checking a certificate
 

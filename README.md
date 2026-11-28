@@ -142,6 +142,7 @@ The full map of variables, their precedence and every vault key is in
 | Kubernetes clients and bastion | [ansible/docs/kubernetes-clients.md](ansible/docs/kubernetes-clients.md) |
 | Rancher cluster and Rancher Server | [ansible/docs/rancher.md](ansible/docs/rancher.md) |
 | Application cluster | [ansible/docs/app-cluster.md](ansible/docs/app-cluster.md) |
+| Renewing cert-manager's sub-CA and reissuing its certificates | [ansible/docs/cert-manager-sub-ca-renewal.md](ansible/docs/cert-manager-sub-ca-renewal.md) |
 | SIEM and observability | [ansible/docs/siem.md](ansible/docs/siem.md), design: [ansible/docs/siem/siem_design.md](ansible/docs/siem/siem_design.md) |
 | SIEM work in progress | [HANDOFF.md](HANDOFF.md) |
 

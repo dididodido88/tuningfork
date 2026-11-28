@@ -137,8 +137,12 @@ points its TLS client at it, for example `SSL_CERT_FILE=/etc/internal-ca/ca.crt`
 - **The sub-CA:** renew it within 3 years of issue, so it outlives every 7-year leaf.
   1. Run the script with a new `SUBCA_NAME`.
   2. Set `issuer_ca_name` to it.
-  3. Apply. cert-manager signs new certificates with the new sub-CA, and pods keep trusting the
-     same root.
+  3. Apply. Terraform updates the Secret `internal-ca-ca` in place, cert-manager signs new
+     certificates with the new sub-CA, and pods keep trusting the same root.
+  4. Existing certificates keep the old sub-CA until they are reissued.
+
+  The full procedure, including how to reissue those certificates, is in
+  [ansible/docs/cert-manager-sub-ca-renewal.md](../../../ansible/docs/cert-manager-sub-ca-renewal.md).
 
 **First build of a cluster:** the ClusterIssuer and the Bundle are custom resources, so their
 CRDs must exist when the unit is planned. Apply the charts first, then the rest:
