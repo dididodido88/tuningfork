@@ -63,6 +63,9 @@ inputs = {
   # (certificate_dir/app-cluster-ca/). trust-manager puts the root CA into every namespace as the
   # ConfigMap internal-ca-bundle (key ca.crt). Pods' certificates: 7 years (certificate_duration).
   issuer_ca_name = "app-cluster-ca"
+  # Revocation: each certificate names http://pki.lab.local/crl/<issuer_ca_name>.crl, which maestro
+  # serves and rebuilds daily (scripts/certificates/crl/).
+  pki_base_url = "http://pki.lab.local"
 
   # --- Monitoring: the Rancher cluster's chart and images (mirror/<registry>/...) ---
   kube_prometheus_stack_chart_path = "/repo/helm/charts/kube-prometheus-stack/kube-prometheus-stack-93.9.0.tgz"

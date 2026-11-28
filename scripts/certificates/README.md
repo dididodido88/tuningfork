@@ -8,25 +8,30 @@ there. Set `DOMAIN_NAME` (e.g. `lab.local`) before running any of them.
 | Order | Script | Makes |
 |---|---|---|
 | 1 | `rootCA/init-root.ca.sh` | The self-signed root CA (20 years): `ca/private/ca.key.pem` (encrypted), `ca/ca.cert.pem`, the CA database (`index.txt`, `serial`), a copy of `openssl.cnf`, and `ca/ca.jks` |
-| 2 | `host/generate_host_key_csr.sh` | A key and a CSR for each entry of `host/host.list`: `<CN>/<CN>.key`, `csr/<CN>.csr` |
-| 3 | `host/sign.sh` | The root signs each entry of `host/sign.list` with its extension profile: `<CN>/<CN>.crt`, `.fullchain.crt`, `.p12` |
-| 4 | `subCA/init-sub-ca.sh` | A subordinate CA for cert-manager on a Kubernetes cluster: `<SUBCA_NAME>/<SUBCA_NAME>.key`, `.crt`, `.fullchain.crt` |
+| 2 | `crl/pki-crl.sh gen root` | The root's revocation list, published by maestro at `http://pki.<DOMAIN_NAME>/crl/root.crl` (set up once: "Revocation lists" below). Before any certificate is signed, so the address it carries works from the start |
+| 3 | `host/generate_host_key_csr.sh` | A key and a CSR for each entry of `host/host.list`: `<CN>/<CN>.key`, `csr/<CN>.csr` |
+| 4 | `host/sign.sh` | The root signs each entry of `host/sign.list` with its extension profile and the root's CRL address: `<CN>/<CN>.crt`, `.fullchain.crt`, `.p12` |
+| 5 | `subCA/init-sub-ca.sh` | A subordinate CA for cert-manager on a Kubernetes cluster: `<SUBCA_NAME>/<SUBCA_NAME>.key`, `.crt`, `.fullchain.crt`, its revocation database `db/`, and its first revocation list |
 
 ## Folder layout
 
 ```
 /srv/security/certificates/files/<DOMAIN_NAME>/
-├── ca/                      root CA (key in private/, never leaves maestro)
+├── ca/                      root CA (key in private/, never leaves maestro; crlnumber, crl/root.crl.pem)
 ├── <host>/                  one folder per host certificate
-└── app-cluster-ca/          cert-manager sub-CA of the application cluster
+└── app-cluster-ca/          cert-manager sub-CA of the application cluster (db/: its revocations)
 /srv/security/certificates/files/csr/   CSRs waiting to be signed
+/srv/pki/<DOMAIN_NAME>/                 served by nginx as http://pki.<DOMAIN_NAME>/ (public files only)
+├── crl/root.crl, crl/<sub-CA>.crl      revocation lists (DER)
+└── certs/root.crt, certs/<sub-CA>.crt  CA certificates (DER)
 ```
 
 ## The cert-manager sub-CA
 
 cert-manager on the application cluster signs pods' certificates with its own CA, so the root's
-key never enters the cluster. If the sub-CA's key leaks, only the sub-CA is replaced; the root and
-every host certificate stay valid.
+key never enters the cluster. If the sub-CA's key leaks, the root revokes it (`crl/pki-crl.sh revoke
+root CACompromise <serial>`) and a new one replaces it; the root and every host certificate stay
+valid. The revocation reaches only clients that check revocation lists ("Revocation lists" below).
 
 What the sub-CA may sign:
 - **leaf certificates only** (`pathlen:0`);
@@ -57,9 +62,121 @@ all. The subject's C, ST and O are copied from the root, as the root's `policy_s
   including reissuing the certificates signed by the old sub-CA:
   [ansible/docs/cert-manager-sub-ca-renewal.md](../../ansible/docs/cert-manager-sub-ca-renewal.md).
 
+## Revocation lists
+
+maestro publishes one revocation list (CRL) per CA, over plain HTTP, at `http://pki.<DOMAIN_NAME>/`.
+Plain HTTP is the standard for CRLs: each list is signed, and checking an HTTPS certificate's
+revocation can't depend on HTTPS. Every certificate carries the address of its issuer's list:
+- `sign.sh` and `init-sub-ca.sh` give theirs `http://pki.<DOMAIN_NAME>/crl/root.crl`
+  (`CRL_URL`, `CRL_BASE_URL`);
+- cert-manager gives every certificate it issues `http://pki.<DOMAIN_NAME>/crl/<sub-CA>.crl`,
+  through the ClusterIssuer (`pki_base_url` in `terraform/k8s/<ENV>/app-cluster-config`).
+
+A certificate without that address can't be revoked in practice: no client knows where to look.
+
+**Who checks.** Only clients that check revocation lists see a revocation:
+- **Checks by default:** Windows' own TLS (Schannel and CryptoAPI).
+- **Checks only when configured:** OpenSSL and curl on Linux, and Java.
+- **Chrome and Edge:** check our private root only with the policy
+  `RequireOnlineRevocationChecksForLocalAnchors`. With it on, they also refuse a connection when the
+  list can't be fetched. It is off.
+- **Never checks:** Go programs, which includes Kubernetes, Rancher, Harbor, Traefik and
+  cert-manager.
+
+**Lifetimes (decided 2026-11-28).** A client keeps a list until its next update, so a revocation
+reaches it at the latest one lifetime later. Once a list expires, a client that enforces
+revocation refuses every certificate of that CA.
+
+| List | Valid | Rebuilt |
+|---|---|---|
+| `root.crl` | 365 days (`ROOT_CRL_DAYS`) | By hand, once a year, because the root's key needs its passphrase: `DOMAIN_NAME=<domain> scripts/certificates/crl/pki-crl.sh gen root` |
+| `<sub-CA>.crl` | 30 days (`SUBCA_CRL_DAYS`) | Daily, by the timer `pki-crl@<domain>.timer` (the sub-CA's key is unencrypted) |
+
+The same timer runs `pki-crl check` each day. The check fails, which shows in
+`systemctl --failed`, in these cases:
+- the root's list expires within 30 days;
+- a sub-CA's list hasn't been rebuilt for a week;
+- a list is missing;
+- a sub-CA is due for renewal (less than 7 years and 90 days left).
+
+The root's yearly renewal relies on that failure, so look at `systemctl --failed` on maestro.
+
+### Setting up maestro (once per environment)
+
+As root, from `/srv/tuningfork`, with lab's values:
+
+1. **DNS.** Add an A record in AD DNS for `pki.lab.local`, pointing at maestro.
+2. **Publish folder and SELinux label.** SELinux stays enforcing.
+   ```sh
+   install -d -m 0755 /srv/pki /srv/pki/lab.local /srv/pki/lab.local/crl /srv/pki/lab.local/certs
+   semanage fcontext -a -t httpd_sys_content_t '/srv/pki(/.*)?'
+   restorecon -Rv /srv/pki
+   ```
+3. **nginx.**
+   - In `/etc/nginx/conf.d/repo.conf`, make the existing servers the default: `listen 80 default_server;` and
+     `listen 443 ssl default_server;`. `pki.conf` loads first, so without this, requests by IP
+     or by another name would land on it.
+   - Install the site, then test and reload:
+     ```sh
+     cp scripts/certificates/crl/nginx-pki.conf /etc/nginx/conf.d/pki.conf   # elsewhere: sed 's/lab\.local/<domain>/g'
+     nginx -t && systemctl reload nginx
+     ```
+   - The firewall already allows `http`.
+4. **Script and timer.**
+   - Install them; `/usr/local/sbin` is labelled `bin_t`, so systemd may run the script:
+     ```sh
+     install -m 0755 scripts/certificates/crl/pki-crl.sh /usr/local/sbin/pki-crl
+     install -m 0644 scripts/certificates/crl/pki-crl@.service scripts/certificates/crl/pki-crl@.timer /etc/systemd/system/
+     restorecon -v /usr/local/sbin/pki-crl /etc/systemd/system/pki-crl@.*
+     systemctl daemon-reload
+     systemctl enable --now pki-crl@lab.local.timer
+     ```
+   - Install the script again after it changes in git.
+5. **The root's first list.** Asks for the root key's passphrase:
+   ```sh
+   DOMAIN_NAME=lab.local scripts/certificates/crl/pki-crl.sh gen root
+   curl -sI http://pki.lab.local/crl/root.crl      # 200, Content-Type: application/pkix-crl
+   ```
+
+### Revoking a certificate
+
+```sh
+# A host certificate or a sub-CA, signed by the root: by serial (index.txt, or openssl x509 -serial)
+DOMAIN_NAME=lab.local scripts/certificates/crl/pki-crl.sh revoke root keyCompromise 1A2B
+
+# A certificate cert-manager issued: by file, taken from its Secret
+kubectl -n <ns> get secret <name> -o jsonpath='{.data.tls\.crt}' | base64 -d > /root/revoke.pem
+DOMAIN_NAME=lab.local scripts/certificates/crl/pki-crl.sh revoke app-cluster-ca keyCompromise /root/revoke.pem
+```
+
+The script lists what it will revoke and asks you to type `yes`. It then rebuilds and publishes
+that CA's list at once.
+- **Reasons:** `keyCompromise` when a key leaked, `superseded` when a certificate is replaced,
+  `cessationOfOperation` when a host is retired, `CACompromise` for a sub-CA's leaked key,
+  `affiliationChanged` or `unspecified` otherwise.
+- **A revocation can't be undone.**
+
+**Replacing a certificate that has the same subject.** The root's database refuses a new
+certificate while a valid one with the same subject exists (`unique_subject = yes`). So:
+1. revoke the old one first, with reason `superseded`;
+2. then sign the new one.
+
+To rebuild all of an environment's host certificates, revoke every valid one listed in
+`ca/index.txt` (status `V`). Sub-CA databases allow repeated subjects, because cert-manager
+reissues certificates.
+
 ## Checking a certificate
 
 ```sh
 openssl x509 -in <file>.crt -noout -subject -issuer -enddate -ext basicConstraints,nameConstraints,extendedKeyUsage
 openssl verify -CAfile /srv/security/certificates/files/<DOMAIN_NAME>/ca/ca.cert.pem <file>.crt
+
+# Its revocation list's address, and a check against that list, fetched over HTTP:
+openssl x509 -in <file>.crt -noout -ext crlDistributionPoints
+openssl verify -crl_check -crl_download -CAfile /srv/security/certificates/files/<DOMAIN_NAME>/ca/ca.cert.pem <file>.crt
+
+# A published list:
+curl -s http://pki.<DOMAIN_NAME>/crl/root.crl | openssl crl -inform DER -noout -text | head -20
 ```
+
+On Windows, `certutil -verify -urlfetch <file>.crt` fetches the lists the way Windows clients do.

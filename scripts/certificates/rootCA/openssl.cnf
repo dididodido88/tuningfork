@@ -25,6 +25,13 @@ default_days      = 7390       # 20 years (20 * 365 days)
 preserve          = no
 policy            = policy_strict
 
+# Revocation list (../crl/pki-crl.sh, which also adds these to a CA made before they were here).
+# The list is valid 1 year and renewed by hand (decided 2026-11-28).
+crlnumber         = $dir/crlnumber
+crl               = $dir/crl/root.crl.pem
+crl_extensions    = crl_ext
+default_crl_days  = 365
+
 [ policy_strict ]
 # The Root CA requires explicit matching for top-level organizational attributes
 countryName             = match
@@ -69,6 +76,10 @@ subjectKeyIdentifier   = hash
 authorityKeyIdentifier = keyid:always,issuer
 basicConstraints       = critical, CA:true
 keyUsage               = critical, digitalSignature, cRLSign, keyCertSign
+
+# Extensions of the root's revocation list
+[ crl_ext ]
+authorityKeyIdentifier = keyid:always
 
 # Extension profile for signing Intermediate CA CSRs
 [ v3_intermediate_ca ]

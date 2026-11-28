@@ -36,6 +36,8 @@ The code relies on these and doesn't check all of them.
   - `registry.<domain>`;
   - `rancher.<domain>` on lb-rancher's virtual IP;
   - `command-pro.<domain>` on lb-app's virtual IP;
+  - `pki.<domain>` on maestro, where nginx serves the revocation lists
+    ([scripts/certificates/README.md](../scripts/certificates/README.md), "Revocation lists");
   - a record for every host.
 - An upstream SMTP relay exists, and email stays best effort. Today `siem_mail_to` is empty
   everywhere, so no email is sent.
@@ -68,6 +70,12 @@ change to this repository.
 | Rancher configuration for CRGS00/01/02: `rancher-config` units | code | After the lab phases, once each environment's AD values are known |
 | Application cluster, managed mode: lab's app nodes joined `command-pro` by hand on 2026-11-26. The join is now in the `rke2_server` role (registration token read from Rancher at run time, one node at a time); the 2026-11-28 run reported `changed=0` on the joined nodes. Open: a real join through the role, on a rebuilt node | user | CRGS00/01/02 stay standalone (`false`) |
 
+### PKI
+
+| Item | Owner | State |
+|---|---|---|
+| Revocation lists served by maestro: `scripts/certificates/crl/` (pki-crl.sh, nginx site, daily timer), revocation addresses in `sign.sh`, `init-sub-ca.sh` and the ClusterIssuer (`pki_base_url`) | user | Coded 2026-11-28, tested against a throwaway CA. To do on maestro: set it up and test it (commands.md), then rebuild lab's certificates, revoking the old ones first (`unique_subject = yes`). Root list: renew by hand yearly; maestro's daily check fails 30 days before it expires |
+
 ### Environments
 
 | Item | Owner | State |
@@ -96,6 +104,7 @@ These are behaviour issues, not documentation issues, so they were recorded and 
 | Lab `terraform_nas.yml` was generated before the rename from NFS to NAS server, so it puts `nas.lab.local` in group `nfs_servers`. `playbooks/nas_server.yml` targets `nas_servers` and so skips the host. | `ansible/inventories/lab/terraform_nas.yml` (generated) | Run `terragrunt apply` in `terraform/live/lab/nas` to regenerate it |
 | `snmp_exporter_module` is defined but no task reads it; the Prometheus `idrac` job names `dell` itself | `ansible/roles/snmp_exporter/defaults/main.yml`, `roles/prometheus/templates/prometheus.yml.j2` | Use the variable in the template, or remove it |
 | `roles/siem_artifacts/tasks/manifest.yml` is not included by anything (also in HANDOFF.md) | `ansible/roles/siem_artifacts/tasks/` | Remove it, after you confirm |
+| Found 2026-11-28: the root CA template `openssl.cnf` sets `dir = /srv/security/certificates/files/lab.local/ca`, and `init-root.ca.sh` copies it unchanged. A CRGS root would keep its database (`index.txt`, `serial`, `newcerts/`) in lab's folder when `sign.sh` or `init-sub-ca.sh` signs. `pki-crl.sh` already sets `dir` itself | `scripts/certificates/rootCA/` | Have `init-root.ca.sh` write the environment's folder into the copy, before the first CRGS root is made |
 
 Fixed since the review:
 

@@ -114,7 +114,16 @@ resource "kubernetes_manifest" "cluster_issuer" {
     kind       = "ClusterIssuer"
     metadata   = { name = var.cluster_issuer_name }
     spec = {
-      ca = { secretName = kubernetes_secret_v1.issuer_ca[0].metadata[0].name }
+      # With pki_base_url, every certificate cert-manager issues names the sub-CA's revocation list
+      # and the sub-CA's own certificate, both served by maestro (scripts/certificates/crl/).
+      # Fields of cert-manager v1.21.3's ClusterIssuer (kubectl explain clusterissuer.spec.ca).
+      ca = merge(
+        { secretName = kubernetes_secret_v1.issuer_ca[0].metadata[0].name },
+        var.pki_base_url == "" ? tomap({}) : tomap({
+          crlDistributionPoints  = ["${var.pki_base_url}/crl/${var.issuer_ca_name}.crl"]
+          issuingCertificateURLs = ["${var.pki_base_url}/certs/${var.issuer_ca_name}.crt"]
+        }),
+      )
     }
   }
 

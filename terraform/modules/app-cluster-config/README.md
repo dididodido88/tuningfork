@@ -26,7 +26,7 @@ stay in the two units' local state, which must be as protected as the vault.
 | `helm_release.cert_manager` | cert-manager in `cert-manager`, with its CRDs, and a ServiceMonitor when monitoring is on |
 | `helm_release.trust_manager` | trust-manager in `cert-manager`, with its CRDs; its default package (public CAs) is off |
 | `kubernetes_secret_v1.issuer_ca` | The cluster's sub-CA (`<issuer_ca_name>`: sub-CA + root, and its key) as `internal-ca-ca` in `cert-manager` |
-| `kubernetes_manifest.cluster_issuer` | ClusterIssuer `internal-ca`, type CA, signing with that sub-CA |
+| `kubernetes_manifest.cluster_issuer` | ClusterIssuer `internal-ca`, type CA, signing with that sub-CA; with `pki_base_url`, it writes the sub-CA's revocation list and certificate addresses into every certificate |
 | `kubernetes_config_map_v1.root_ca` | The internal root CA (public certificate), the bundle's source, in `cert-manager` |
 | `kubernetes_manifest.trust_bundle` | trust-manager Bundle `internal-ca-bundle`: the root CA as ConfigMap `internal-ca-bundle` (key `ca.crt`) in every namespace |
 | `helm_release.kube_prometheus_stack` | kube-prometheus-stack in `cattle-monitoring-system`, as on the Rancher cluster: same chart, values and images, no persistence |
@@ -82,7 +82,8 @@ internal PKI:
   - It can sign only leaf certificates (`pathlen:0`).
   - It can sign only for the environment's domain, `cluster.local` and `svc` (name constraints).
   - It can sign only server and client certificates.
-  - If it leaks, only the sub-CA is replaced.
+  - If it leaks, the root revokes it and a new one replaces it
+    ([the renewal runbook](../../../ansible/docs/cert-manager-sub-ca-renewal.md), "A leaked sub-CA").
 - **One ClusterIssuer, `internal-ca`, of type CA.** It is cert-manager's built-in issuer, so there
   is no ACME, Vault or AD CS service to run.
 - **trust-manager distributes only the public root.** It is the ConfigMap `internal-ca-bundle`,
@@ -90,6 +91,11 @@ internal PKI:
   send theirs in their chain, and no public CAs.
 - **Expiry is watched.** cert-manager's ServiceMonitor feeds the cluster's Prometheus
   (`certmanager_certificate_expiration_timestamp_seconds`).
+- **Certificates can be revoked.** With `pki_base_url` (lab: `http://pki.lab.local`), each certificate
+  names the sub-CA's revocation list (`<pki_base_url>/crl/<issuer_ca_name>.crl`) and the sub-CA's
+  certificate (`/certs/<issuer_ca_name>.crt`), served by maestro and rebuilt daily
+  ([scripts/certificates/README.md](../../../scripts/certificates/README.md), "Revocation lists").
+  Only clients that check revocation lists see a revocation; Go programs don't.
 
 **Certificates are valid for 7 years** (`certificate_duration`, `61320h`). cert-manager v1.21.3
 has no cluster-wide default lifetime (no controller flag), and without one a certificate gets
@@ -172,5 +178,5 @@ On a downstream cluster the dashboards chart's Grafana proxy serves Grafana unde
 ## Outputs
 
 `storage_classes` (name → share), `default_storage_class`, `chart_versions`,
-`kube_prometheus_stack_version`, `cluster_issuer`, `trust_bundle` (name and key) and
-`certificate_duration`.
+`kube_prometheus_stack_version`, `cluster_issuer`, `issuer_crl_url`, `trust_bundle` (name and key)
+and `certificate_duration`.

@@ -1,0 +1,14 @@
+# Daily run of pki-crl@<domain>.service. Enable per environment:
+#   systemctl enable --now pki-crl@lab.local.timer
+# Sub-CA lists are valid 30 days, so missed runs are tolerated for weeks; check warns after a week.
+
+[Unit]
+Description=Daily rebuild of the sub-CA revocation lists of %i
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

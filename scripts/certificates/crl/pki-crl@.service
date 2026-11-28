@@ -1,0 +1,20 @@
+# Rebuilds the revocation lists of every cert-manager sub-CA of one environment, then checks every
+# list and sub-CA for expiry. The instance is the domain: pki-crl@lab.local.service.
+# Installed by hand on maestro (scripts/certificates/README.md, "Revocation lists"), with
+# pki-crl.sh copied to /usr/local/sbin/pki-crl (bin_t, so systemd may run it under SELinux).
+# The root's list is not rebuilt here: its key needs the passphrase, so it is renewed by hand
+# once a year, and the check below fails 30 days before it expires.
+# A failure shows in `systemctl --failed` and `journalctl -u pki-crl@<domain>`.
+
+[Unit]
+Description=Rebuild the sub-CA revocation lists of %i and check the PKI's expiry dates
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Environment=DOMAIN_NAME=%i
+ExecStart=/usr/local/sbin/pki-crl gen-subcas
+ExecStart=/usr/local/sbin/pki-crl check
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

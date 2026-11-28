@@ -182,6 +182,17 @@ variable "issuer_ca_name" {
   default     = null
 }
 
+variable "pki_base_url" {
+  description = "Where maestro serves the PKI's revocation lists and CA certificates, e.g. http://pki.lab.local (scripts/certificates/crl/). Every certificate the ClusterIssuer issues then carries <url>/crl/<issuer_ca_name>.crl (CRL distribution point) and <url>/certs/<issuer_ca_name>.crt (issuing certificate). Empty: neither."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^(https?://[A-Za-z0-9.-]+(:[0-9]+)?)?$", var.pki_base_url))
+    error_message = "pki_base_url is empty or a scheme and host without a path or trailing slash, e.g. http://pki.lab.local."
+  }
+}
+
 variable "cluster_issuer_name" {
   description = "Name of the ClusterIssuer (type CA) backed by the sub-CA. Its secret is <name>-ca in the cert-manager namespace."
   type        = string

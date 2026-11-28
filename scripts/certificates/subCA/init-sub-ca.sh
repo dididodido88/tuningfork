@@ -17,6 +17,11 @@
 #   /srv/security/certificates/files/<DOMAIN_NAME>/<SUBCA_NAME>/<SUBCA_NAME>.key            0600, UNENCRYPTED
 #   /srv/security/certificates/files/<DOMAIN_NAME>/<SUBCA_NAME>/<SUBCA_NAME>.crt            0644
 #   /srv/security/certificates/files/<DOMAIN_NAME>/<SUBCA_NAME>/<SUBCA_NAME>.fullchain.crt  0644 (sub-CA + root)
+#   /srv/security/certificates/files/<DOMAIN_NAME>/<SUBCA_NAME>/db/      the sub-CA's revocation database
+#     (openssl.cnf, index.txt, crlnumber; unique_subject = no). cert-manager signs the certificates,
+#     so this database only records revocations, made with ../crl/pki-crl.sh.
+# and then publishes the sub-CA's certificate and its first, empty CRL (../crl/pki-crl.sh gen):
+#   /srv/pki/<DOMAIN_NAME>/certs/<SUBCA_NAME>.crt, /srv/pki/<DOMAIN_NAME>/crl/<SUBCA_NAME>.crl
 # The key is unencrypted because cert-manager needs a plain key in its Kubernetes Secret. Keep it
 # as protected as the root key's passphrase.
 #
@@ -31,6 +36,8 @@
 #   SUBCA_NAME      folder and file name, default app-cluster-ca
 #   SUBCA_CN        subject common name, default "<SUBCA_NAME> cert-manager issuing CA"
 #   SUBCA_DAYS      validity in days, default 3650 (10 years); capped at the root's expiry
+#   CRL_BASE_URL    where maestro serves the CRLs, default http://pki.<DOMAIN_NAME>. The sub-CA
+#                   carries <CRL_BASE_URL>/crl/root.crl, so the root can revoke it; empty: no address
 #   PERMITTED_DNS   comma-separated DNS domains the sub-CA may issue for (each covers its
 #                   subdomains), default "<DOMAIN_NAME>,cluster.local,svc"
 #   CA_PASSPHRASE   the root key's passphrase (passed to openssl as env:, never on the command
@@ -58,6 +65,9 @@ SUBCA_NAME="${SUBCA_NAME:-app-cluster-ca}"
 SUBCA_CN="${SUBCA_CN:-${SUBCA_NAME} cert-manager issuing CA}"
 SUBCA_DAYS="${SUBCA_DAYS:-3650}"
 PERMITTED_DNS="${PERMITTED_DNS:-${DOMAIN_NAME},cluster.local,svc}"
+CRL_BASE_URL="${CRL_BASE_URL-http://pki.${DOMAIN_NAME}}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PKI_CRL="${SCRIPT_DIR}/../crl/pki-crl.sh"
 
 CERT_BASE_DIR="${CERT_BASE_DIR:-/srv/security/certificates/files/$DOMAIN_NAME}"
 CA_DIR="${CA_DIR:-${CERT_BASE_DIR}/ca}"
@@ -69,6 +79,7 @@ OUT_DIR="${CERT_BASE_DIR}/${SUBCA_NAME}"
 OUT_KEY="${OUT_DIR}/${SUBCA_NAME}.key"
 OUT_CRT="${OUT_DIR}/${SUBCA_NAME}.crt"
 OUT_CHAIN="${OUT_DIR}/${SUBCA_NAME}.fullchain.crt"
+OUT_DB="${OUT_DIR}/db"
 
 KEY_BITS=4096
 DIGEST="sha256"
@@ -201,6 +212,11 @@ check_inputs() {
         log_error "PERMITTED_DNS lists no domain; the sub-CA must be name-constrained"
         ok=1
     fi
+    # Written into an OpenSSL config: a plain http(s) URL only.
+    if [[ -n "$CRL_BASE_URL" && ! "$CRL_BASE_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-])?$ ]]; then
+        log_error "CRL_BASE_URL is not a plain http(s) URL without a trailing slash: $CRL_BASE_URL"
+        ok=1
+    fi
     return $ok
 }
 
@@ -263,7 +279,7 @@ cap_days() {
 
 check_outputs() {
     local f found=0
-    for f in "$OUT_KEY" "$OUT_CRT" "$OUT_CHAIN"; do
+    for f in "$OUT_KEY" "$OUT_CRT" "$OUT_CHAIN" "$OUT_DB"; do
         if [[ -e "$f" ]]; then
             log_error "Already exists, NOT overwriting: $f"
             found=1
@@ -389,6 +405,8 @@ main() {
         echo "keyUsage               = critical, digitalSignature, cRLSign, keyCertSign"
         echo "extendedKeyUsage       = serverAuth, clientAuth"
         echo "nameConstraints        = ${nc}"
+        # The root's CRL, so the root can revoke this sub-CA.
+        [[ -n "$CRL_BASE_URL" ]] && echo "crlDistributionPoints  = URI:${CRL_BASE_URL}/crl/root.crl"
     } > "$ext"
 
     # ---- Sign with the root (recorded in index.txt and serial) ----------------
@@ -439,6 +457,10 @@ main() {
             failed=1
         fi
     done
+    if [[ -n "$CRL_BASE_URL" ]] && ! grep -qF "URI:${CRL_BASE_URL}/crl/root.crl" <<< "$text"; then
+        log_error "The CRL address ${CRL_BASE_URL}/crl/root.crl is missing"
+        failed=1
+    fi
     if (( failed )); then
         log_error "Checks failed; nothing was installed (the root's database records the issuance)."
         exit 1
@@ -465,6 +487,52 @@ main() {
     fi
     log_created "Full chain created: $OUT_CHAIN"
 
+    # ---- Revocation database of the sub-CA ---------------------------------------
+    # cert-manager signs the certificates, so openssl ca never signs with this database: it only
+    # records revocations (../crl/pki-crl.sh revoke) and builds the sub-CA's CRL. Subjects repeat
+    # (cert-manager reissues, and often leaves the subject empty), so unique_subject = no.
+    if ! mkdir -p "${OUT_DB}/newcerts"; then
+        log_error "Unable to create the revocation database: $OUT_DB"; exit 1
+    fi
+    : > "${OUT_DB}/index.txt"
+    echo "unique_subject = no" > "${OUT_DB}/index.txt.attr"
+    echo "1000" > "${OUT_DB}/serial"
+    echo "1000" > "${OUT_DB}/crlnumber"
+    {
+        echo "# Revocation database of the sub-CA ${SUBCA_NAME}, written by subCA/init-sub-ca.sh."
+        echo "# Used by crl/pki-crl.sh, which pins dir and adds the CRL settings itself."
+        echo "[ ca ]"
+        echo "default_ca = CA_default"
+        echo
+        echo "[ CA_default ]"
+        echo "dir              = ${OUT_DB}"
+        echo "database         = \$dir/index.txt"
+        echo "new_certs_dir    = \$dir/newcerts"
+        echo "serial           = \$dir/serial"
+        echo "crlnumber        = \$dir/crlnumber"
+        echo "certificate      = ${OUT_CRT}"
+        echo "private_key      = ${OUT_KEY}"
+        echo "default_md       = ${DIGEST}"
+        echo "default_crl_days = 30"
+        echo "unique_subject   = no"
+        echo "policy           = policy_any"
+        echo
+        echo "[ policy_any ]"
+        echo "commonName = optional"
+    } > "${OUT_DB}/openssl.cnf"
+    log_created "Revocation database created: ${OUT_DB}"
+
+    # ---- Publish the sub-CA's certificate and its first (empty) CRL ------------
+    local published=0
+    if [[ -f "$PKI_CRL" ]]; then
+        if DOMAIN_NAME="$DOMAIN_NAME" CERT_BASE_DIR="$CERT_BASE_DIR" bash "$PKI_CRL" gen "$SUBCA_NAME"; then
+            published=1
+        fi
+    fi
+    if (( ! published )); then
+        log_warn "The sub-CA's CRL is not published yet. Run: DOMAIN_NAME=${DOMAIN_NAME} ${PKI_CRL} gen ${SUBCA_NAME}"
+    fi
+
     local serial not_after
     serial="$(openssl x509 -in "$OUT_CRT" -noout -serial | cut -d= -f2)"
     not_after="$(openssl x509 -in "$OUT_CRT" -noout -enddate | cut -d= -f2)"
@@ -479,6 +547,12 @@ main() {
     echo "  Key       : ${OUT_KEY} (0600, unencrypted)"
     echo "  Cert      : ${OUT_CRT}"
     echo "  Chain     : ${OUT_CHAIN} (sub-CA + root)"
+    echo "  Revocation: ${OUT_DB} (its CRL: ${CRL_BASE_URL:-<no CRL_BASE_URL>}/crl/${SUBCA_NAME}.crl)"
+    if [[ -n "$CRL_BASE_URL" ]]; then
+        echo "  Revocable : by the root, through ${CRL_BASE_URL}/crl/root.crl"
+    else
+        echo "  Revocable : no (CRL_BASE_URL is empty)"
+    fi
     echo "=========================================================================="
     exit 0
 }

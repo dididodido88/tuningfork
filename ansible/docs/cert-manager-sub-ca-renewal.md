@@ -17,8 +17,13 @@ and [the app-cluster-config module](../../terraform/modules/app-cluster-config/R
   `cluster_issuer_name`. `issuer_ca_name` only chooses which folder on maestro its data is read
   from.
 - **So a new `issuer_ca_name` updates the Secret in place.** Terraform rewrites `tls.crt` and
-  `tls.key`, and the ClusterIssuer, which points at the same Secret, is unchanged. cert-manager
-  signs every new certificate with the new sub-CA from then on.
+  `tls.key`. The ClusterIssuer points at the same Secret. Only its revocation list and
+  certificate addresses (`http://pki.<domain>/crl/<issuer_ca_name>.crl` and `/certs/...`) change
+  to the new sub-CA's name, also in place. cert-manager signs every new certificate with the new
+  sub-CA from then on.
+- **Each sub-CA has its own revocation list.** Certificates signed by the old sub-CA keep naming
+  the old sub-CA's list. maestro's daily timer keeps rebuilding that list until the old sub-CA is
+  retired (below).
 - **Existing certificates are left alone.** cert-manager doesn't reissue a certificate because
   its issuer's CA changed. Each one keeps the old sub-CA in its chain, and it stays valid for
   as long as the old sub-CA does, because clients trust only the root, and the root doesn't
@@ -72,6 +77,10 @@ test certificate signed by the old sub-CA.
    The script prompts for the root key's passphrase. It caps the sub-CA at the root's expiry. If
    the root has less than 10 years left, renew the root first (not covered here).
 
+   It also creates the new sub-CA's revocation database and publishes its first list, at
+   `http://pki.lab.local/crl/app-cluster-ca-2029.crl`. Check it:
+   `curl -sI http://pki.lab.local/crl/app-cluster-ca-2029.crl`.
+
 2. **Check it:**
 
    ```sh
@@ -99,9 +108,13 @@ test certificate signed by the old sub-CA.
    cd /srv/tuningfork/terraform/k8s/lab/app-cluster-config && terragrunt plan
    ```
 
-   Expect exactly one change: `kubernetes_secret_v1.issuer_ca[0] will be updated in-place`, with
-   `data` shown as sensitive. Stop if the plan replaces the Secret (`-/+`) or changes anything
-   else, such as the ClusterIssuer.
+   Expect exactly two changes, both in place:
+   - `kubernetes_secret_v1.issuer_ca[0] will be updated in-place`, with `data` shown as
+     sensitive;
+   - `kubernetes_manifest.cluster_issuer[0] will be updated in-place`, where only
+     `crlDistributionPoints` and `issuingCertificateURLs` change, to the new name.
+
+   Stop if the plan replaces anything (`-/+`) or changes anything else.
 
 5. **Apply:** `terragrunt apply`.
 
@@ -145,6 +158,13 @@ test certificate signed by the old sub-CA.
    away, and `OK`.
 
 7. **Run a second plan.** It must show no changes.
+
+8. **Mark the old sub-CA as replaced,** so maestro's daily check stops asking for its renewal.
+   Its list is still rebuilt every day:
+
+   ```sh
+   touch /srv/security/certificates/files/lab.local/app-cluster-ca/db/retired
+   ```
 
 **Rollback:**
 1. Set `issuer_ca_name` back to the old name and apply.
@@ -253,24 +273,51 @@ kubectl -n <namespace> rollout restart deployment/<name>    # or statefulset/<na
 Retire the old sub-CA once the list in Part 2 shows nothing signed by it, or once everything it
 signed has expired.
 
-1. **Delete its key on maestro:**
+1. **Revoke it with the root,** reason `superseded`. Clients that check revocation then refuse
+   anything still signed by it. Find its serial, then revoke it; this asks for the root key's
+   passphrase:
 
    ```sh
-   shred -u /srv/security/certificates/files/lab.local/app-cluster-ca/app-cluster-ca.key
+   openssl x509 -in /srv/security/certificates/files/lab.local/app-cluster-ca/app-cluster-ca.crt -noout -serial
+   DOMAIN_NAME=lab.local scripts/certificates/crl/pki-crl.sh revoke root superseded <serial>
    ```
 
-   Keep its `.crt` and `.fullchain.crt` as a record. The root's `index.txt` already records the
-   issuance.
-2. **The old key is still in Terraform's state backup.** The unit's backup file
+2. **Stop rebuilding its list, and delete its key on maestro:**
+
+   ```sh
+   D=/srv/security/certificates/files/lab.local/app-cluster-ca
+   mv $D/db $D/db.retired-$(date +%F)
+   shred -u $D/app-cluster-ca.key
+   ```
+
+   - The daily timer rebuilds the list of every sub-CA that has a `db/` folder. Without the key
+     it would fail.
+   - Keep its `.crt`, `.fullchain.crt` and the moved database as a record. The root's
+     `index.txt` records the issuance and the revocation.
+   - Its last published list stays at `http://pki.lab.local/crl/app-cluster-ca.crl` until that
+     list expires. Nothing signed by the old sub-CA is in use any more, so that does no harm.
+3. **The old key is still in Terraform's state backup.** The unit's backup file
    (`terraform.tfstate.backup` under `terraform/state/`) holds the state from before the swap,
    including the old key, until the next apply replaces it. Protect it like the vault until then.
 
-## Not covered: a leaked sub-CA
+## A leaked sub-CA
 
-- This runbook is for routine expiry.
-- If the sub-CA's key leaks, replacing it as above stops new certificates being signed with it,
-  but it doesn't make clients distrust it:
-  - nothing publishes a revocation list;
-  - clients trust everything that chains to the root.
-- A leaked sub-CA stays usable to an attacker, within its name constraints, until it expires.
-  Responding to that needs a revocation plan or a new root, which is outside this runbook.
+Do everything above at once, with two differences:
+- **Revoke the leaked sub-CA first,** with reason `CACompromise` instead of `superseded`:
+  `pki-crl.sh revoke root CACompromise <serial>`.
+- **Reissue every certificate it signed right away** (Part 2), not at leisure.
+
+Why first:
+- Clients that check revocation lists then refuse anything chaining through it, including what
+  an attacker signs with the stolen key. These are Windows clients, and browsers with the
+  revocation policy on (scripts/certificates/README.md, "Revocation lists").
+- A client keeps the root's list until its next update, up to a year. A client that downloaded
+  the list before the revocation may not see it until then. To make Windows machines fetch it
+  now, clear their cache: `certutil -urlcache * delete`, or `certutil -setreg chain\ChainCacheResyncFiletime @now`.
+
+**Clients that don't check revocation lists keep trusting the leaked sub-CA until it expires,**
+within its name constraints. That includes every Go program: Kubernetes, Rancher, Harbor and
+Traefik. Only a new root removes that trust, and replacing the root is outside this runbook.
+
+**Revoking one leaked certificate** that cert-manager issued: reissue it (Part 2), then revoke
+the old one with the sub-CA (scripts/certificates/README.md, "Revoking a certificate").

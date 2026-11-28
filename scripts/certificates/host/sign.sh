@@ -42,6 +42,10 @@
 #   P12_INCLUDE_CHAIN=0          do not include the root CA cert in the .p12
 #   CERT_DAYS=365                override the validity period (default: the
 #                                'default_days' value in openssl.conf)
+#   CRL_URL=http://...           revocation list written into every certificate
+#                                (crlDistributionPoints), default
+#                                http://pki.<DOMAIN_NAME>/crl/root.crl, published
+#                                by ../crl/pki-crl.sh; set it empty to leave it out
 #   VERBOSE=1                    log each commented-out line that is skipped
 #   CSR_DIR, HOST_BASE_DIR, CA_DIR, CA_CONF, CA_KEY, CA_CERT, CA_INDEX,
 #   CA_SERIAL                    relocate any of the paths below
@@ -70,6 +74,8 @@ CA_SERIAL="${CA_SERIAL:-${CA_DIR}/serial}"
 KEY_BITS=4096
 DIGEST="sha256"
 CERT_DAYS="${CERT_DAYS:-}"
+# Set but empty: no CRL address. Only certificates that carry it can be revoked in practice.
+CRL_URL="${CRL_URL-http://pki.${DOMAIN_NAME}/crl/root.crl}"
 VERBOSE="${VERBOSE:-0}"
 P12_PASSWORD="${P12_PASSWORD:-pass:changeit}"
 P12_INCLUDE_CHAIN="${P12_INCLUDE_CHAIN:-1}"
@@ -383,12 +389,13 @@ process_entry() {
     # Only the SAN is injected into the profile section (replacing any SAN the
     # profile defines). Nothing else from the CSR's requested extensions is
     # copied, so the profile alone decides keyUsage / EKU / basicConstraints.
+    # The CRL address (CRL_URL) is injected the same way.
     local tmp_conf="${WORK_DIR}/${cn}.conf"
     local tmp_crt="${WORK_DIR}/${cn}.crt"
     local tmp_chain="${WORK_DIR}/${cn}.fullchain.crt"
     rm -f "$tmp_crt" "$tmp_chain"
 
-    awk -v prof="$profile" -v san="$san" '
+    awk -v prof="$profile" -v san="$san" -v cdp="$CRL_URL" '
         /^[ \t]*\[/ {
             name = $0
             sub(/^[ \t]*\[[ \t]*/, "", name)
@@ -396,9 +403,11 @@ process_entry() {
             in_prof = (name == prof)
             print
             if (in_prof && san != "") print "subjectAltName = " san
+            if (in_prof && cdp != "") print "crlDistributionPoints = URI:" cdp
             next
         }
         in_prof && san != "" && /^[ \t]*subjectAltName[ \t]*=/ { next }
+        in_prof && cdp != "" && /^[ \t]*crlDistributionPoints[ \t]*=/ { next }
         { print }
     ' "$CA_CONF" > "$tmp_conf" || {
         log_error "[$cn] Unable to build temporary OpenSSL config"
@@ -467,6 +476,14 @@ process_entry() {
         log_output log_warn "$out"
     fi
 
+    if [[ -n "$CRL_URL" ]]; then
+        if openssl x509 -in "$crt" -noout -ext crlDistributionPoints 2>/dev/null | grep -qF "URI:${CRL_URL}"; then
+            log_ok "[$cn] CRL address: ${CRL_URL}"
+        else
+            log_warn "[$cn] The certificate does not carry the CRL address ${CRL_URL}"
+        fi
+    fi
+
     local serial not_after
     serial="$(openssl x509 -in "$crt" -noout -serial | cut -d= -f2)"
     not_after="$(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2)"
@@ -498,7 +515,14 @@ main() {
     log_info "Output base     : $HOST_BASE_DIR"
     log_info "CA config       : $CA_CONF"
     log_info "CA certificate  : $CA_CERT"
+    log_info "CRL address     : ${CRL_URL:-none (CRL_URL is empty)}"
     log_info "OpenSSL         : $(openssl version)"
+
+    # Written into an OpenSSL config: a plain http(s) URL only.
+    if [[ -n "$CRL_URL" && ! "$CRL_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]]; then
+        log_error "CRL_URL is not a plain http(s) URL: $CRL_URL"
+        exit 2
+    fi
 
     if [[ ! -d "$CA_DIR" ]]; then
         log_error "CA folder not found: $CA_DIR"
