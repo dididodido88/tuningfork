@@ -1,5 +1,8 @@
 # Certificate scripts
 
+New to certificates? Start with the [user guide](GUIDE.md): what keys, certificates, requests
+and CAs are, and each task step by step. This README is the reference.
+
 These scripts build each environment's internal PKI on maestro, as root, outside Ansible and
 Terraform. Everything they write goes under `/srv/security/certificates/files/<DOMAIN_NAME>/`.
 The `certificates` role and the Terraform units under `terraform/k8s/` read the results from
