@@ -104,10 +104,15 @@ These are behaviour issues, not documentation issues, so they were recorded and 
 | Lab `terraform_nas.yml` was generated before the rename from NFS to NAS server, so it puts `nas.lab.local` in group `nfs_servers`. `playbooks/nas_server.yml` targets `nas_servers` and so skips the host. | `ansible/inventories/lab/terraform_nas.yml` (generated) | Run `terragrunt apply` in `terraform/live/lab/nas` to regenerate it |
 | `snmp_exporter_module` is defined but no task reads it; the Prometheus `idrac` job names `dell` itself | `ansible/roles/snmp_exporter/defaults/main.yml`, `roles/prometheus/templates/prometheus.yml.j2` | Use the variable in the template, or remove it |
 | `roles/siem_artifacts/tasks/manifest.yml` is not included by anything (also in HANDOFF.md) | `ansible/roles/siem_artifacts/tasks/` | Remove it, after you confirm |
-| Found 2026-11-28: the root CA template `openssl.cnf` sets `dir = /srv/security/certificates/files/lab.local/ca`, and `init-root.ca.sh` copies it unchanged. A CRGS root would keep its database (`index.txt`, `serial`, `newcerts/`) in lab's folder when `sign.sh` or `init-sub-ca.sh` signs. `pki-crl.sh` already sets `dir` itself | `scripts/certificates/rootCA/` | Have `init-root.ca.sh` write the environment's folder into the copy, before the first CRGS root is made |
 
 Fixed since the review:
 
+- **Certificate scripts tied to lab** (found and fixed 2026-11-28). The root CA template named lab's
+  folder, and `init-root.ca.sh` copied it unchanged, so a CRGS root would have used lab's database.
+  The template now has a placeholder that `init-root.ca.sh` fills in, and every signing script
+  pins the folder. The root's subject, the CSR defaults and the host lists moved to
+  `scripts/certificates/env/<domain>.env` and `host/<domain>/`; `DOMAIN_NAME` selects them
+  ([scripts/certificates/README.md](../scripts/certificates/README.md), "Environments").
 - **NAS firewall.** NFS is now open only to `nas_server_firewall_sources`, with one rich rule per
   source and service. Lab allows `192.168.70.0/24`. The CRGS values are placeholders.
 - **NAS exports.** Each environment exports the five Terraform data disks under `/export/`.

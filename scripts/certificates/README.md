@@ -3,15 +3,48 @@
 These scripts build each environment's internal PKI on maestro, as root, outside Ansible and
 Terraform. Everything they write goes under `/srv/security/certificates/files/<DOMAIN_NAME>/`.
 The `certificates` role and the Terraform units under `terraform/k8s/` read the results from
-there. Set `DOMAIN_NAME` (e.g. `lab.local`) before running any of them.
+there. Set `DOMAIN_NAME` (e.g. `lab.local`) before running any of them: it is the only setting
+they need (see "Environments").
 
 | Order | Script | Makes |
 |---|---|---|
 | 1 | `rootCA/init-root.ca.sh` | The self-signed root CA (20 years): `ca/private/ca.key.pem` (encrypted), `ca/ca.cert.pem`, the CA database (`index.txt`, `serial`), a copy of `openssl.cnf`, and `ca/ca.jks` |
 | 2 | `crl/pki-crl.sh gen root` | The root's revocation list, published by maestro at `http://pki.<DOMAIN_NAME>/crl/root.crl` (set up once: "Revocation lists" below). Before any certificate is signed, so the address it carries works from the start |
-| 3 | `host/generate_host_key_csr.sh` | A key and a CSR for each entry of `host/host.list`: `<CN>/<CN>.key`, `csr/<CN>.csr` |
-| 4 | `host/sign.sh` | The root signs each entry of `host/sign.list` with its extension profile and the root's CRL address: `<CN>/<CN>.crt`, `.fullchain.crt`, `.p12` |
+| 3 | `host/generate_host_key_csr.sh` | A key and a CSR for each entry of `host/<DOMAIN_NAME>/host.list`: `<CN>/<CN>.key`, `csr/<CN>.csr` |
+| 4 | `host/sign.sh` | The root signs each entry of `host/<DOMAIN_NAME>/sign.list` with its extension profile and the root's CRL address: `<CN>/<CN>.crt`, `.fullchain.crt`, `.p12` |
 | 5 | `subCA/init-sub-ca.sh` | A subordinate CA for cert-manager on a Kubernetes cluster: `<SUBCA_NAME>/<SUBCA_NAME>.key`, `.crt`, `.fullchain.crt`, its revocation database `db/`, and its first revocation list |
+
+## Environments
+
+`DOMAIN_NAME` selects the environment (lab: `lab.local`). Nothing in the scripts names one:
+- **Paths** are derived from it: `/srv/security/certificates/files/<DOMAIN_NAME>/`, the CRL
+  address `http://pki.<DOMAIN_NAME>/` and `/srv/pki/<DOMAIN_NAME>/`.
+- **The root CA's config** is the template `rootCA/openssl.cnf`. `init-root.ca.sh` writes the
+  environment's CA folder into the copy (`@CA_DIR@`), so each CA's `openssl.cnf` names only its
+  own database. `sign.sh`, `init-sub-ca.sh` and `crl/pki-crl.sh` also pin that folder when they
+  sign, so even a wrong copy can't write into another environment's database. `sign.sh` warns
+  if it finds one.
+- **Host lists** live in one folder per environment: `host/<DOMAIN_NAME>/host.list` and
+  `sign.list`. The scripts read them by default; a path given as the first argument wins.
+- **C, ST and O of host certificates** are read from the environment's root certificate, which
+  the root's policy requires them to match.
+- **Everything else** is in `env/<DOMAIN_NAME>.env`, committed (lab: [env/lab.local.env](env/lab.local.env)):
+  - the root's subject (`ROOT_COUNTRY`, `ROOT_STATE`, `ROOT_ORG`, optional `ROOT_LOCALITY` and
+    `ROOT_OU`, `ROOT_CN`), used only when the root is made;
+  - the host CSRs' `CSR_LOCALITY`, `CSR_OU` and `CSR_EMAIL`.
+
+  The file holds only `KEY=value` lines and is read, never executed. An unknown key is refused,
+  so a typo can't pass unnoticed. A variable set in the shell wins over the file, e.g.
+  `CSR_OU=Operations`.
+
+The values live in a file rather than in variables typed each time, so they stay identical for
+the life of the PKI and are reviewed in git. The root's subject is fixed for its 20 years, and
+every certificate it signs must match it.
+
+**A new environment** (e.g. a CRGS domain), on its maestro:
+1. Commit `env/<domain>.env` with the root's subject, and the host lists `host/<domain>/`.
+2. Run the scripts in the order above with `DOMAIN_NAME=<domain>`.
+3. Set up its revocation lists ("Revocation lists").
 
 ## Folder layout
 
@@ -105,7 +138,7 @@ The root's yearly renewal relies on that failure, so look at `systemctl --failed
 
 As root, from `/srv/tuningfork`, with lab's values:
 
-1. **DNS.** Add an A record in AD DNS for `pki.lab.local`, pointing at maestro.
+1. **DNS.** Add `pki.lab.local` in AD DNS, as an alias (CNAME) of maestro or an A record. Lab: alias of `maestro.lab.local`.
 2. **Publish folder and SELinux label.** SELinux stays enforcing.
    ```sh
    install -d -m 0755 /srv/pki /srv/pki/lab.local /srv/pki/lab.local/crl /srv/pki/lab.local/certs

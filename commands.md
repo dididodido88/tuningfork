@@ -14,13 +14,20 @@ Run from `/srv/tuningfork` on maestro, as root, unless a step says otherwise.
 rebuilt, so every new certificate's revocation address works from the start. Background:
 [scripts/certificates/README.md](scripts/certificates/README.md), "Revocation lists".
 
-**Before you start:** add an A record `pki.lab.local` → maestro (192.168.70.100) in AD DNS.
+**Done:** the DNS alias `pki.lab.local` → `maestro.lab.local`.
 
-### 1. Pull, and check the name resolves
+### 1. Pull, and check the name and lab's root
+
+The pull moves `host.list` and `sign.list` to `scripts/certificates/host/lab.local/`. If
+`git status` shows local changes to them on maestro, commit or copy them first.
 
 ```sh
-cd /srv/tuningfork && git pull
+cd /srv/tuningfork && git status --short scripts/certificates && git pull
 getent hosts pki.lab.local
+# Should match ROOT_* in scripts/certificates/env/lab.local.env: C=CA, ST=British Columbia,
+# L=Richmond, O=Lab Org, CN=Lab Root CA
+openssl x509 -in /srv/security/certificates/files/lab.local/ca/ca.cert.pem -noout -subject
+grep -n '^dir' /srv/security/certificates/files/lab.local/ca/openssl.cnf
 ```
 
 ### 2. Publish folder and SELinux label
@@ -89,39 +96,39 @@ systemctl list-timers 'pki-crl@*' --no-pager
 
 ### 8. End-to-end test with a throwaway certificate
 
-This signs `crltest.lab.local` with the root, checks it against the list fetched over HTTP, then
-revokes it and checks again. `sign.sh` and `revoke` each ask for the root key's passphrase, and
-`revoke` asks you to type `yes`. The test certificate stays in the root's database, as revoked.
+This makes `crltest.lab.local` through the real scripts:
+1. a key and CSR, with C, ST and O read from the root, and L and OU from `env/lab.local.env`;
+2. signing by the root;
+3. a check against the list fetched over HTTP;
+4. revocation, then the same check again.
+
+`sign.sh` and `revoke` each ask for the root key's passphrase, and `revoke` asks you to type
+`yes`. The test certificate stays in the root's database, as revoked.
 
 ```sh
 F=/srv/security/certificates/files
 ROOT=$F/lab.local/ca/ca.cert.pem
-T=$F/lab.local/crltest.lab.local
-SUBJ=$(openssl x509 -in $ROOT -noout -subject -nameopt sep_multiline,sname,utf8 \
-  | awk '/^ +(C|ST|O)=/ { sub(/^ +/, ""); printf "/%s", $0 }')
-install -d -m 0700 $T
-openssl req -new -newkey rsa:4096 -nodes -keyout $T/crltest.lab.local.key \
-  -subj "$SUBJ/CN=crltest.lab.local" -addext "subjectAltName=DNS:crltest.lab.local" \
-  -out $F/csr/crltest.lab.local.csr
-echo 'crltest.lab.local|server_cert' > /root/crltest.list
-DOMAIN_NAME=lab.local scripts/certificates/host/sign.sh /root/crltest.list 2>&1 | grep -E 'CRL|Signed|ERROR|WARN'
-openssl x509 -in $T/crltest.lab.local.crt -noout -ext crlDistributionPoints
+T=$F/lab.local/crltest
+echo 'crltest|crltest.lab.local|DNS:crltest.lab.local|serverAuth' > /root/crltest.host.list
+echo 'crltest|server_cert' > /root/crltest.sign.list
+DOMAIN_NAME=lab.local scripts/certificates/host/generate_host_key_csr.sh /root/crltest.host.list 2>&1 | grep -E 'DN attributes|Settings|ERROR'
+DOMAIN_NAME=lab.local scripts/certificates/host/sign.sh /root/crltest.sign.list 2>&1 | grep -E 'CRL|Signed|ERROR|WARN'
+openssl x509 -in $T/crltest.crt -noout -subject -ext crlDistributionPoints
 
 # Before: OK. The list is fetched from the address in the certificate.
-openssl verify -crl_check -crl_download -CAfile $ROOT $T/crltest.lab.local.crt
+openssl verify -crl_check -crl_download -CAfile $ROOT $T/crltest.crt
 
-DOMAIN_NAME=lab.local scripts/certificates/crl/pki-crl.sh revoke root cessationOfOperation $T/crltest.lab.local.crt
+DOMAIN_NAME=lab.local scripts/certificates/crl/pki-crl.sh revoke root cessationOfOperation $T/crltest.crt
 
 # After: "certificate revoked".
-openssl verify -crl_check -crl_download -CAfile $ROOT $T/crltest.lab.local.crt
+openssl verify -crl_check -crl_download -CAfile $ROOT $T/crltest.crt
 
-rm -f /root/crltest.list $F/csr/crltest.lab.local.csr
-mv $T /root/crltest.lab.local-revoked
+rm -f /root/crltest.host.list /root/crltest.sign.list $F/csr/crltest.csr
+mv $T /root/crltest-revoked
 ```
 
-**Optional, on a Windows machine that trusts the root:** copy
-`/root/crltest.lab.local-revoked/crltest.lab.local.crt` there and run
-`certutil -verify -urlfetch crltest.lab.local.crt`. It should fetch
+**Optional, on a Windows machine that trusts the root:** copy `/root/crltest-revoked/crltest.crt`
+there and run `certutil -verify -urlfetch crltest.crt`. It should fetch
 `http://pki.lab.local/crl/root.crl` and report the certificate revoked.
 
 **Paste back:** the output of steps 1 and 3 to 8.

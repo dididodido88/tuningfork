@@ -2,18 +2,18 @@
 #
 # sign_csr.sh - Bulk CSR signing with an OpenSSL CA
 #
-# Reads "sign.list" (or the file given as $1), one entry per line:
+# Reads <DOMAIN_NAME>/sign.list next to this script (or the file given as $1), one entry per line:
 #   CN|EXTENSION_PROFILE
 #
-# For each entry the script:
+# For each entry the script (<D> = /srv/security/certificates/files/<DOMAIN_NAME>):
 #   * reads the CSR   : /srv/security/certificates/files/csr/<CN>.csr
-#   * signs it with   : /srv/security/certificates/files/lab/ca/private/ca.key.pem
-#                       using the profile (extension section) from
-#                       /srv/security/certificates/files/lab/ca/openssl.conf
-#   * writes the cert : /srv/security/certificates/files/lab/<CN>/<CN>.crt
-#   * writes the chain: /srv/security/certificates/files/lab/<CN>/<CN>.fullchain.crt
+#   * signs it with   : <D>/ca/private/ca.key.pem
+#                       using the profile (extension section) from <D>/ca/openssl.cnf,
+#                       with that config's dir pinned to <D>/ca (CA_DIR)
+#   * writes the cert : <D>/<CN>/<CN>.crt
+#   * writes the chain: <D>/<CN>/<CN>.fullchain.crt
 #                       (issued certificate + root CA certificate)
-#   * exports PKCS#12 : /srv/security/certificates/files/lab/<CN>/<CN>.p12
+#   * exports PKCS#12 : <D>/<CN>/<CN>.p12
 #                       (private key <CN>.key + signed certificate + root CA)
 #                       protected with the password "changeit".
 #                       If <CN>.key does not exist the .p12 is skipped and the
@@ -31,7 +31,7 @@
 #   - Lines beginning with '#' (optionally indented) and blank lines are
 #     ignored, as is any trailing ' # comment' on an entry.
 #
-# Usage: ./sign_csr.sh [path/to/sign.list]
+# Usage: DOMAIN_NAME=lab.local ./sign.sh [path/to/sign.list]
 #
 # Optional environment overrides:
 #   CA_KEY_PASSIN="pass:secret"|"file:/path"|"env:VAR"   passphrase for the CA key
@@ -60,7 +60,12 @@ umask 077
 # ----------------------------------------------------------------------------
 # Configuration
 # ----------------------------------------------------------------------------
-SIGN_LIST="${1:-sign.list}"
+if [[ -z "${DOMAIN_NAME:-}" ]]; then
+    echo "[ERROR] DOMAIN_NAME environment variable is not set (e.g. DOMAIN_NAME=lab.local)." >&2
+    exit 2
+fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SIGN_LIST="${1:-${SCRIPT_DIR}/${DOMAIN_NAME}/sign.list}"
 
 CSR_DIR="${CSR_DIR:-/srv/security/certificates/files/csr}"
 HOST_BASE_DIR="${HOST_BASE_DIR:-/srv/security/certificates/files/$DOMAIN_NAME}"
@@ -217,6 +222,20 @@ check_ca() {
     fi
 
     log_ok "CA verified: ${KEY_BITS}-bit RSA key matches $(openssl x509 -in "$CA_CERT" -noout -subject | sed 's/^subject= *//')"
+    return 0
+}
+
+# The CA's copy of openssl.cnf should name CA_DIR as its folder. Signing pins it anyway
+# (process_entry), so a copy made by an older init-root.ca.sh only earns a warning.
+check_ca_dir() {
+    local live
+    live="$(awk '
+        /^[ \t]*\[/ { in_ca = ($0 ~ /^[ \t]*\[[ \t]*CA_default[ \t]*\]/); next }
+        in_ca && /^[ \t]*dir[ \t]*=/ { sub(/^[ \t]*dir[ \t]*=[ \t]*/, ""); sub(/[ \t]*(#.*)?$/, ""); print; exit }
+    ' "$CA_CONF")"
+    if [[ "$live" != "$CA_DIR" ]]; then
+        log_warn "$CA_CONF names '${live:-nothing}' as its folder, not $CA_DIR; signing uses $CA_DIR"
+    fi
     return 0
 }
 
@@ -395,17 +414,22 @@ process_entry() {
     local tmp_chain="${WORK_DIR}/${cn}.fullchain.crt"
     rm -f "$tmp_crt" "$tmp_chain"
 
-    awk -v prof="$profile" -v san="$san" -v cdp="$CRL_URL" '
+    # dir is pinned to CA_DIR, so the database written is always this environment's, whatever
+    # the CA's own copy says.
+    awk -v prof="$profile" -v san="$san" -v cdp="$CRL_URL" -v cadir="$CA_DIR" '
         /^[ \t]*\[/ {
             name = $0
             sub(/^[ \t]*\[[ \t]*/, "", name)
             sub(/[ \t]*\].*$/, "", name)
             in_prof = (name == prof)
+            in_ca = (name == "CA_default")
             print
+            if (in_ca) print "dir = " cadir
             if (in_prof && san != "") print "subjectAltName = " san
             if (in_prof && cdp != "") print "crlDistributionPoints = URI:" cdp
             next
         }
+        in_ca && /^[ \t]*dir[ \t]*=/ { next }
         in_prof && san != "" && /^[ \t]*subjectAltName[ \t]*=/ { next }
         in_prof && cdp != "" && /^[ \t]*crlDistributionPoints[ \t]*=/ { next }
         { print }
@@ -542,6 +566,7 @@ main() {
     fi
 
     check_ca || exit 2
+    check_ca_dir
     echo
 
     local lineno=0 total=0 signed=0 existing=0 failed=0 skipped=0

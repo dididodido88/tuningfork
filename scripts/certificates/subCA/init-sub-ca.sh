@@ -410,9 +410,20 @@ main() {
     } > "$ext"
 
     # ---- Sign with the root (recorded in index.txt and serial) ----------------
+    # A copy of the root's config with dir pinned to CA_DIR, so the database written is always
+    # this environment's, whatever the CA's own copy says (as host/sign.sh does).
+    local root_conf="${WORK_DIR}/root.cnf"
+    if ! awk -v cadir="$CA_DIR" '
+            /^[ \t]*\[/ { in_ca = ($0 ~ /^[ \t]*\[[ \t]*CA_default[ \t]*\]/); print; if (in_ca) print "dir = " cadir; next }
+            in_ca && /^[ \t]*dir[ \t]*=/ { next }
+            { print }
+        ' "$CA_CONF" > "$root_conf"; then
+        log_error "Unable to build the temporary root CA config"
+        exit 1
+    fi
     log_info "Signing with the root CA (${DIGEST}, ${SUBCA_DAYS} days) ..."
     out="$(cd "$CA_DIR" && openssl ca -batch -notext -preserveDN \
-            -config "$CA_CONF" \
+            -config "$root_conf" \
             -extfile "$ext" \
             -extensions "$EXT_SECTION" \
             -md "$DIGEST" \

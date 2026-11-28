@@ -7,7 +7,9 @@ default_ca = CA_default
 
 [ CA_default ]
 # Directory and file locations
-dir               = /srv/security/certificates/files/lab.local/ca
+# @CA_DIR@ is replaced by init-root.ca.sh with /srv/security/certificates/files/<DOMAIN_NAME>/ca,
+# so each CA's copy names its own folder.
+dir               = @CA_DIR@
 certs             = $dir/certs
 new_certs_dir     = $dir/newcerts
 database          = $dir/index.txt
@@ -48,23 +50,20 @@ emailAddress            = optional
 [ req ]
 default_bits        = 4096
 default_md          = sha256
-default_keyfile     = /srv/security/certificates/files/lab/ca/private/ca.key.pem
+default_keyfile     = @CA_DIR@/private/ca.key.pem
 distinguished_name  = req_distinguished_name
 string_mask         = utf8only
 x509_extensions     = v3_ca    # Applied when generating a self-signed Root certificate
 
 [ req_distinguished_name ]
+# Prompts only. init-root.ca.sh passes the root's subject with -subj, from the ROOT_* settings
+# (env/<DOMAIN_NAME>.env), so no environment's values live in this template.
 countryName                     = Country Name (2 letter code)
-countryName_default             = CA
-stateOrProvinceName             = Province Name
-stateOrProvinceName_default     = British Columbia
+stateOrProvinceName             = State or Province Name
 localityName                    = Locality Name (city)
-localityName_default            = Richmond
 0.organizationName              = Organization Name
-0.organizationName_default      = Lab Org
-organizationalUnitName          = Laboratory
+organizationalUnitName          = Organizational Unit Name
 commonName                      = Common Name
-commonName_default              = Lab Root CA
 
 ####################################################################
 # X509v3 Extensions

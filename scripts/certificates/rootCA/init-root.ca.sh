@@ -10,6 +10,13 @@
 # Check or set $DOMAIN_NAME as an environment variable prior to running this script.
 # ******
 #
+# Everything else comes from DOMAIN_NAME or from ../env/<DOMAIN_NAME>.env (PKI_ENV_FILE):
+#   - the CA folder, /srv/security/certificates/files/<DOMAIN_NAME>/ca, which replaces @CA_DIR@ in
+#     the copy of openssl.cnf, so each CA's config names its own folder;
+#   - the root's subject: ROOT_COUNTRY, ROOT_STATE and ROOT_ORG (required), ROOT_LOCALITY and
+#     ROOT_OU (optional), ROOT_CN (default "<DOMAIN_NAME> Root CA"). A variable set in the shell
+#     wins over the file.
+#
 
 set -euo pipefail
 
@@ -36,7 +43,49 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_CONFIG="${SCRIPT_DIR}/openssl.cnf"   # Source openssl.cnf alongside this script
 
-CERT_DIR="/srv/security/certificates/files/$DOMAIN_NAME"
+# ------------------------------------------------------------------------------
+# Per-environment settings: env/<DOMAIN_NAME>.env (KEY=value lines, never executed). A variable
+# already set in the shell wins. Unknown keys are refused, so a typo can't pass silently.
+# (The same reader is in host/generate_host_key_csr.sh.)
+# ------------------------------------------------------------------------------
+PKI_ENV_KEYS="ROOT_COUNTRY ROOT_STATE ROOT_LOCALITY ROOT_ORG ROOT_OU ROOT_CN CSR_COUNTRY CSR_STATE CSR_LOCALITY CSR_ORG CSR_OU CSR_EMAIL"
+load_env_file() {  # load_env_file FILE KEYS_THIS_SCRIPT_USES
+    local file="$1" wanted=" $2 " line key val n=0
+    [[ -f "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        ((n++)) || true
+        line="${line//$'\r'/}"
+        [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        if [[ ! "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then
+            echo "[ERROR] ${file} line ${n}: expected KEY=value" >&2
+            return 1
+        fi
+        key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+        if [[ " $PKI_ENV_KEYS " != *" $key "* ]]; then
+            echo "[ERROR] ${file} line ${n}: unknown setting ${key} (known: ${PKI_ENV_KEYS})" >&2
+            return 1
+        fi
+        [[ "$wanted" == *" $key "* ]] || continue
+        if [[ "$val" =~ ^\"(.*)\"$ ]]; then val="${BASH_REMATCH[1]}"; fi
+        [[ -n "${!key+x}" ]] && continue
+        printf -v "$key" '%s' "$val"
+    done < "$file"
+    return 0
+}
+
+PKI_ENV_FILE="${PKI_ENV_FILE:-${SCRIPT_DIR}/../env/${DOMAIN_NAME}.env}"
+load_env_file "$PKI_ENV_FILE" "ROOT_COUNTRY ROOT_STATE ROOT_LOCALITY ROOT_ORG ROOT_OU ROOT_CN" || exit 1
+
+# The root's subject. C, ST and O are required: the root's policy makes every certificate it signs
+# match them. L and OU are optional; CN defaults to "<DOMAIN_NAME> Root CA".
+ROOT_COUNTRY="${ROOT_COUNTRY:-}"
+ROOT_STATE="${ROOT_STATE:-}"
+ROOT_LOCALITY="${ROOT_LOCALITY:-}"
+ROOT_ORG="${ROOT_ORG:-}"
+ROOT_OU="${ROOT_OU:-}"
+ROOT_CN="${ROOT_CN:-${DOMAIN_NAME} Root CA}"
+
+CERT_DIR="${CERT_BASE_DIR:-/srv/security/certificates/files/$DOMAIN_NAME}"
 CA_DIR="${CERT_DIR}/ca"
 CONFIG_FILE="${CA_DIR}/openssl.cnf"         # Destination copy used by the CA
 PRIVATE_KEY="${CA_DIR}/private/ca.key.pem"
@@ -94,6 +143,36 @@ if [[ ! -f "$SOURCE_CONFIG" ]]; then
     exit 1
 fi
 
+# The template must hold the folder placeholder, and the subject must be complete and safe for -subj.
+if ! grep -q '@CA_DIR@' "$SOURCE_CONFIG"; then
+    log_error "Source OpenSSL configuration has no @CA_DIR@ placeholder: ${SOURCE_CONFIG}"
+    exit 1
+fi
+SUBJ_OK=1
+for name in ROOT_COUNTRY ROOT_STATE ROOT_ORG; do
+    if [[ -z "${!name}" ]]; then
+        log_error "${name} is not set: put it in ${PKI_ENV_FILE} or the environment."
+        SUBJ_OK=0
+    fi
+done
+for name in ROOT_COUNTRY ROOT_STATE ROOT_LOCALITY ROOT_ORG ROOT_OU ROOT_CN; do
+    if [[ "${!name}" =~ [/\\\$\"=+] || "${!name}" == *$'\n'* ]]; then
+        log_error "${name} contains a character this script cannot pass to openssl (/ \\ \$ \" = + or newline)"
+        SUBJ_OK=0
+    fi
+done
+if [[ -n "$ROOT_COUNTRY" && ! "$ROOT_COUNTRY" =~ ^[A-Z]{2}$ ]]; then
+    log_error "ROOT_COUNTRY must be a 2-letter country code in capitals (got '${ROOT_COUNTRY}')"
+    SUBJ_OK=0
+fi
+(( SUBJ_OK )) || exit 1
+ROOT_SUBJ="/C=${ROOT_COUNTRY}/ST=${ROOT_STATE}"
+[[ -n "$ROOT_LOCALITY" ]] && ROOT_SUBJ+="/L=${ROOT_LOCALITY}"
+ROOT_SUBJ+="/O=${ROOT_ORG}"
+[[ -n "$ROOT_OU" ]] && ROOT_SUBJ+="/OU=${ROOT_OU}"
+ROOT_SUBJ+="/CN=${ROOT_CN}"
+log_info "Root subject: ${ROOT_SUBJ}"
+
 # ...and nothing from a previous run may already exist in the CA directory.
 EXISTING_FILES=()
 for f in "$CONFIG_FILE" "$PRIVATE_KEY" "$ROOT_CERT" "$INDEX_FILE" "$SERIAL_FILE" "$JKS_FILE"; do
@@ -124,14 +203,20 @@ for d in "$CA_DIR" "${CA_DIR}/certs" "${CA_DIR}/crl" "${CA_DIR}/newcerts" "${CA_
     fi
 done
 
-# Copy the source config into place (-n: never clobber) and verify the copy.
-log_info "Copying ${SOURCE_CONFIG} to ${CONFIG_FILE}"
-if ! cp -n "$SOURCE_CONFIG" "$CONFIG_FILE"; then
-    log_error "Failed to copy openssl.cnf into ${CA_DIR}."
+# Copy the source config into place with this CA's folder in it (never clobbering), and verify it.
+log_info "Copying ${SOURCE_CONFIG} to ${CONFIG_FILE} (dir = ${CA_DIR})"
+if [[ "$CA_DIR" == *[\|\&\\]* ]]; then
+    log_error "The CA folder contains a character the copy cannot hold (| & or \\): ${CA_DIR}"
     exit 1
 fi
-if ! cmp -s "$SOURCE_CONFIG" "$CONFIG_FILE"; then
-    log_error "Copied openssl.cnf does not match the source file."
+if ! ( set -o noclobber; sed "s|@CA_DIR@|${CA_DIR}|g" "$SOURCE_CONFIG" > "$CONFIG_FILE" ); then
+    log_error "Failed to write openssl.cnf into ${CA_DIR}."
+    exit 1
+fi
+if grep -q '@CA_DIR@' "$CONFIG_FILE" \
+        || ! grep -Eq "^dir[[:space:]]*=[[:space:]]*${CA_DIR//./\\.}[[:space:]]*$" "$CONFIG_FILE" \
+        || ! cmp -s <(sed "s|@CA_DIR@|${CA_DIR}|g" "$SOURCE_CONFIG") "$CONFIG_FILE"; then
+    log_error "The copied openssl.cnf does not name ${CA_DIR} as its folder."
     exit 1
 fi
 chmod 644 "$CONFIG_FILE"
@@ -171,6 +256,8 @@ REQ_CMD=(openssl req -config "$CONFIG_FILE" \
     -batch \
     -days "$DAYS_VALID" \
     -sha256 \
+    -utf8 \
+    -subj "$ROOT_SUBJ" \
     -extensions v3_ca)
 
 if [[ ${#PASS_ARG[@]} -gt 0 ]]; then
@@ -242,7 +329,8 @@ echo "==========================================================================
 echo "Generated Artifacts:"
 echo "  - Key:      ${PRIVATE_KEY} (Mode: 0400)"
 echo "  - Cert:     ${ROOT_CERT} (Mode: 0444)"
-echo "  - Config:   ${CONFIG_FILE} (copied from ${SOURCE_CONFIG})"
+echo "  - Subject:  ${ROOT_SUBJ}"
+echo "  - Config:   ${CONFIG_FILE} (from ${SOURCE_CONFIG}, dir = ${CA_DIR})"
 echo "  - DB/Index: ${INDEX_FILE}"
 echo "  - Serial:   ${SERIAL_FILE}"
 echo "  - Keystore: ${JKS_FILE} (Mode: 0644, Alias: ${JKS_ALIAS})"

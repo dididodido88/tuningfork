@@ -2,27 +2,34 @@
 #
 # gen_csr.sh - Bulk RSA-4096 private key and CSR generator
 #
-# Reads host entries from host.list (or the file given as $1) in the format:
+# Reads host entries from <DOMAIN_NAME>/host.list next to this script (or the file given as $1),
+# in the format:
 #   CN|FQDN|SAN_LIST|EXTENSIONS_LIST
 #
 # Outputs:
-#   Keys : /srv/security/certificates/files/lab/<CN>/<CN>.key   (never overwritten)
-#   CSRs : /srv/security/certificates/files/csr/<CN>.csr        (overwritten each run)
+#   Keys : /srv/security/certificates/files/<DOMAIN_NAME>/<CN>/<CN>.key   (never overwritten)
+#   CSRs : /srv/security/certificates/files/csr/<CN>.csr                  (overwritten each run)
 #
-# Usage: ./gen_csr.sh [path/to/host.list]
+# Usage: DOMAIN_NAME=lab.local ./generate_host_key_csr.sh [path/to/host.list]
 #
 # host.list rules:
 #   - Lines beginning with '#' (optionally indented) are treated as commented
 #     out and ignored, as are blank lines. Trailing ' # comment' text on an
 #     entry is also ignored.
 #
-# CSR Distinguished Name attributes (C, ST, L, O, OU, emailAddress) are set by
-# the CSR_* variables in the configuration section below. The CN is always the
-# FQDN from the host entry. Any variable left empty is omitted from the CSR.
+# CSR Distinguished Name attributes (C, ST, L, O, OU, emailAddress):
+#   - C, ST and O are read from the environment's root certificate
+#     (/srv/security/certificates/files/<DOMAIN_NAME>/ca/ca.cert.pem, or CA_CERT), because the
+#     root's policy only signs requests that match them;
+#   - L, OU and emailAddress come from ../env/<DOMAIN_NAME>.env (PKI_ENV_FILE), as
+#     CSR_LOCALITY, CSR_OU and CSR_EMAIL.
+# A CSR_* variable set in the shell wins over both (CSR_COUNTRY, CSR_STATE, CSR_ORG, CSR_LOCALITY,
+# CSR_OU, CSR_EMAIL); set to empty, it omits the attribute. The CN is always the FQDN from the
+# host entry.
 #
 # Any setting can be overridden from the environment, e.g.:
-#   CSR_ORG="My Company" CSR_COUNTRY=CA ./gen_csr.sh
-#   CSR_EMAIL="" ./gen_csr.sh              # omit the emailAddress attribute
+#   CSR_OU="Operations" ./generate_host_key_csr.sh
+#   CSR_EMAIL="" ./generate_host_key_csr.sh   # omit the emailAddress attribute
 #   CSR_DIR / HOST_BASE_DIR                 # relocate the output folders
 #   VERBOSE=1 ./gen_csr.sh                  # log each skipped/commented line
 
@@ -32,19 +39,56 @@ umask 077   # keys/CSRs are created readable by the owner only
 # ----------------------------------------------------------------------------
 # Configuration
 # ----------------------------------------------------------------------------
-HOST_LIST="${1:-host.list}"
+if [[ -z "${DOMAIN_NAME:-}" ]]; then
+    echo "[ERROR] DOMAIN_NAME environment variable is not set (e.g. DOMAIN_NAME=lab.local)." >&2
+    exit 2
+fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+HOST_LIST="${1:-${SCRIPT_DIR}/${DOMAIN_NAME}/host.list}"
 CSR_DIR="${CSR_DIR:-/srv/security/certificates/files/csr}"
 HOST_BASE_DIR="${HOST_BASE_DIR:-/srv/security/certificates/files/$DOMAIN_NAME}"
+CA_CERT="${CA_CERT:-${HOST_BASE_DIR}/ca/ca.cert.pem}"
 KEY_BITS=4096
 VERBOSE="${VERBOSE:-0}"
 
-# ---- CSR Distinguished Name attributes (EDIT THESE) --------------------------
-# Leave a value empty ("") to omit that attribute from the CSR.
-CSR_COUNTRY="${CSR_COUNTRY-CA}"                    # C  - 2-letter ISO country code
-CSR_STATE="${CSR_STATE-British Columbia}"          # ST - State or province
-CSR_LOCALITY="${CSR_LOCALITY-Richmond}"            # L  - City / locality
-CSR_ORG="${CSR_ORG-Lab Org}"                       # O  - Organization
-CSR_OU="${CSR_OU-Laboratory}"                      # OU - Organizational unit
+# ------------------------------------------------------------------------------
+# Per-environment settings: env/<DOMAIN_NAME>.env (KEY=value lines, never executed). A variable
+# already set in the shell wins. Unknown keys are refused, so a typo can't pass silently.
+# (The same reader is in rootCA/init-root.ca.sh.)
+# ------------------------------------------------------------------------------
+PKI_ENV_KEYS="ROOT_COUNTRY ROOT_STATE ROOT_LOCALITY ROOT_ORG ROOT_OU ROOT_CN CSR_COUNTRY CSR_STATE CSR_LOCALITY CSR_ORG CSR_OU CSR_EMAIL"
+load_env_file() {  # load_env_file FILE KEYS_THIS_SCRIPT_USES
+    local file="$1" wanted=" $2 " line key val n=0
+    [[ -f "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        ((n++)) || true
+        line="${line//$'\r'/}"
+        [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        if [[ ! "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]]; then
+            echo "[ERROR] ${file} line ${n}: expected KEY=value" >&2
+            return 1
+        fi
+        key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+        if [[ " $PKI_ENV_KEYS " != *" $key "* ]]; then
+            echo "[ERROR] ${file} line ${n}: unknown setting ${key} (known: ${PKI_ENV_KEYS})" >&2
+            return 1
+        fi
+        [[ "$wanted" == *" $key "* ]] || continue
+        if [[ "$val" =~ ^\"(.*)\"$ ]]; then val="${BASH_REMATCH[1]}"; fi
+        [[ -n "${!key+x}" ]] && continue
+        printf -v "$key" '%s' "$val"
+    done < "$file"
+    return 0
+}
+PKI_ENV_FILE="${PKI_ENV_FILE:-${SCRIPT_DIR}/../env/${DOMAIN_NAME}.env}"
+load_env_file "$PKI_ENV_FILE" "CSR_COUNTRY CSR_STATE CSR_LOCALITY CSR_ORG CSR_OU CSR_EMAIL" || exit 2
+
+# ---- CSR Distinguished Name attributes ---------------------------------------
+# Empty ("") omits the attribute. C, ST and O, when not set, are read from the
+# root certificate in main (they must match it).
+CSR_LOCALITY="${CSR_LOCALITY-}"                    # L  - City / locality
+CSR_OU="${CSR_OU-}"                                # OU - Organizational unit
 CSR_EMAIL="${CSR_EMAIL-}"                          # emailAddress (optional)
 # CN is taken from the FQDN field of each host.list entry.
 
@@ -353,6 +397,22 @@ main() {
     log_info "Key base folder : $HOST_BASE_DIR"
     log_info "CSR folder      : $CSR_DIR"
     log_info "OpenSSL         : $(openssl version)"
+
+    # C, ST and O: from the root certificate unless set (the root only signs a match).
+    local var attr val
+    for var in CSR_COUNTRY:C CSR_STATE:ST CSR_ORG:O; do
+        attr="${var#*:}"; var="${var%%:*}"
+        [[ -n "${!var+x}" ]] && continue
+        val="$(openssl x509 -in "$CA_CERT" -noout -subject -nameopt sep_multiline,sname,utf8 2>/dev/null |
+            awk -v k="$attr" '{ sub(/^[ \t]+/, "") } index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }')"
+        if [[ -z "$val" ]]; then
+            log_error "${var} is not set and the root certificate has no ${attr} to copy (${CA_CERT})"
+            exit 2
+        fi
+        printf -v "$var" '%s' "$val"
+    done
+    log_info "Root CA         : $CA_CERT (C, ST and O copied unless set)"
+    log_info "Settings file   : $PKI_ENV_FILE$([[ -f "$PKI_ENV_FILE" ]] || echo ' (not found; only the shell and the root are used)')"
 
     if ! validate_dn_settings; then
         log_error "Fix the CSR_* distinguished name settings and re-run."
