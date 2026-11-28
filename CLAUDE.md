@@ -9,6 +9,8 @@ Terraform/Terragrunt (bpg/proxmox) creates the Rocky 9 VMs, and Ansible hardens 
 - **The user runs everything.** Claude can't reach the air-gapped hosts. Claude writes code and commits it on `main`,
   then gives the exact commands to run on the control node `maestro` (checkout `/srv/tuningfork`, run from
   `ansible/`). The user pastes the output back. The user pushes to GitHub.
+  - Commands for the air-gapped environment go in [commands.md](commands.md) at the repository root, committed,
+    so the user can pull them onto maestro. Each new set replaces the ones already run.
 - **Work in tested phases.** Finish and test one phase before starting the next. A phase is done when its second run
   reports `changed=0`.
 - **Don't guess version-specific behaviour.** Ask the user for `--help` output, default config files or a grep of the
