@@ -26,7 +26,8 @@
 # ours to keep. Storage that doesn't zero freed space (shared LVM on a SAN) can still leave an old
 # VM's filesystem at the same offset, and mkfs refuses to overwrite it without force. Clear the
 # new partition's signatures, only in the run that created it.
-- name: "Volume {{ filesystems_volume.mount }} | Clear old signatures from the new partition"
+# Not a handler: a handler runs at the end of the play, after mkfs has already refused the partition.
+- name: "Volume {{ filesystems_volume.mount }} | Clear old signatures from the new partition"  # noqa: no-handler
   ansible.builtin.command:
     argv: [wipefs, -a, "{{ filesystems_volume.part }}"]
   register: filesystems_partition_wipe
