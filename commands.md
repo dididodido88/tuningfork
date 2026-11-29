@@ -8,32 +8,26 @@ Run from `/srv/tuningfork` on maestro, as root, unless a step says otherwise.
 
 ---
 
-## 2026-11-29: revocation lists, follow-up checks
+## 2026-11-29: what the root has signed, before the lab rebuild
 
 **Done (2026-11-29):** revocation lists on maestro.
-- `http://pki.lab.local/crl/root.crl` is served as `application/pkix-crl`, with CRL 0x1001, valid until
-  Nov 2027.
-- The mirror still answers on `maestro` and `maestro.lab.local` over HTTP and HTTPS.
-- The daily `pki-crl@lab.local.timer` is enabled, and its service runs cleanly.
-- `crltest.lab.local` showed OK before revocation and "certificate revoked" after, with the list fetched
-  from the address in the certificate.
+- `http://pki.lab.local/crl/root.crl` is served, with CRL 0x1001, valid until Nov 2027. It lists
+  dc1 and dc2 (revoked 2026-11-14, no reason given) and crltest (`cessationOfOperation`).
+- The daily `pki-crl@lab.local.timer` is enabled; the test certificate is cleaned up.
 
-### 1. Clean up the test certificate (end of the last set's step 8)
+**Why:** the rebuild revokes each old certificate as `superseded` before its subject is signed
+again (the root's database has `unique_subject = yes`). That needs a list of the 32 still-valid
+certificates, so the set can be split into those replaced by the rebuild and those that stay,
+for example certificates of hosts that aren't destroyed.
+
+### 1. The valid certificates
+
+Serial, expiry, and subject; then which ones have a folder with a key:
 
 ```sh
 F=/srv/security/certificates/files
-rm -f /root/crltest.host.list /root/crltest.sign.list $F/csr/crltest.csr
-mv $F/lab.local/crltest /root/crltest-revoked
+awk -F'\t' '$1 == "V" { print $4, $2, $6 }' $F/lab.local/ca/index.txt
+ls -d $F/lab.local/*/ | xargs -n1 basename
 ```
 
-### 2. The certificates already revoked in the root's database
-
-The first list reported 2 revoked before the test. These commands show which ones and why. This
-matters for the lab rebuild, where every old certificate is revoked as `superseded`:
-
-```sh
-awk -F'\t' '$1 == "R" { print $4, $3, $6 }' /srv/security/certificates/files/lab.local/ca/index.txt
-awk -F'\t' '$1 == "V" { n++ } END { print n+0, "still valid" }' /srv/security/certificates/files/lab.local/ca/index.txt
-```
-
-**Paste back:** the output of step 2.
+**Paste back:** the output of step 1, and say which hosts are **not** destroyed in the rebuild.
