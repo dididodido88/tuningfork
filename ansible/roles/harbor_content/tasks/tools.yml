@@ -1,0 +1,56 @@
+---
+- name: Harbor content | Install the helper script
+  ansible.builtin.copy:
+    src: harbor-content-load.sh
+    dest: "{{ harbor_content_helper }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Harbor content | Create the staging and marker folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ harbor_content_staging_dir }}"
+    - "{{ harbor_content_marker_dir }}"
+
+# Helm, for the charts only: unpacked under harbor_content_tools_dir as roles/k8s_bastion does,
+# and run by its full path.
+- name: Harbor content | Helm from the mirror
+  when: harbor_content_charts | length > 0
+  block:
+    - name: Harbor content | Create the helm folder
+      ansible.builtin.file:
+        path: "{{ harbor_content_helm_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Harbor content | Download helm
+      ansible.builtin.get_url:
+        url: "{{ env_repo_base_url }}/{{ harbor_content_helm.dir }}/{{ harbor_content_helm.archive }}"
+        dest: "{{ harbor_content_helm_dir }}/{{ harbor_content_helm.archive }}"
+        checksum: "{{ harbor_content_helm.checksum }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Harbor content | Unpack helm
+      ansible.builtin.unarchive:
+        src: "{{ harbor_content_helm_dir }}/{{ harbor_content_helm.archive }}"
+        dest: "{{ harbor_content_helm_dir }}"
+        remote_src: true
+        include: ["{{ harbor_content_helm.member }}"]
+        creates: "{{ harbor_content_helm_bin }}"
+
+    - name: Harbor content | Make helm executable
+      ansible.builtin.file:
+        path: "{{ harbor_content_helm_bin }}"
+        owner: root
+        group: root
+        mode: "0755"

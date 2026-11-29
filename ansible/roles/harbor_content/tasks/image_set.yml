@@ -1,0 +1,148 @@
+---
+# One image set (harbor_content_set_name, harbor_content_set). Included from main.yml.
+# A marker named after the archive and list checksums records a finished set; without one (or
+# with harbor_content_verify), the list is checked against Harbor, and the archive is downloaded
+# and loaded only if an image is missing.
+- name: Harbor content | Paths for set {{ harbor_content_set_name }}
+  ansible.builtin.set_fact:
+    harbor_content_set_dir: "{{ harbor_content_staging_dir }}/{{ harbor_content_set_name }}"
+    harbor_content_set_url: "{{ env_repo_base_url }}/{{ harbor_content_set.dir }}"
+    # <set>.<16 hex of the archive sha256>.<16 hex of the list sha256> ("sha256:" is 7 characters).
+    harbor_content_marker: >-
+      {{ harbor_content_marker_dir }}/{{ harbor_content_set_name }}.{{ harbor_content_set.checksum[7:23] }}.{{ harbor_content_set.list_checksum[7:23] }}
+
+- name: Harbor content | Look for the marker of set {{ harbor_content_set_name }}
+  ansible.builtin.stat:
+    path: "{{ harbor_content_marker }}"
+  register: harbor_content_marker_stat
+
+- name: Harbor content | Check and load set {{ harbor_content_set_name }}
+  when: not harbor_content_marker_stat.stat.exists or harbor_content_verify | bool
+  vars:
+    harbor_content_helper_args: ["{{ harbor_content_helper }}"]
+    harbor_content_helper_opts:
+      - --list
+      - "{{ harbor_content_set_dir }}/{{ harbor_content_set.list }}"
+      - --registry
+      - "{{ harbor_content_registry }}"
+      - --path
+      - "{{ harbor_content_set.registry_path | default('') }}"
+      - --strip
+      - "{{ harbor_content_set.strip_prefix | default('') }}"
+      - --auth
+      - "{{ harbor_content_curl_auth }}"
+  block:
+    - name: Harbor content | Create the staging folder of set {{ harbor_content_set_name }}
+      ansible.builtin.file:
+        path: "{{ harbor_content_set_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      changed_when: false
+
+    - name: Harbor content | Download the image list of set {{ harbor_content_set_name }}
+      ansible.builtin.get_url:
+        url: "{{ harbor_content_set_url }}/{{ harbor_content_set.list }}"
+        dest: "{{ harbor_content_set_dir }}/{{ harbor_content_set.list }}"
+        checksum: "{{ harbor_content_set.list_checksum }}"
+        owner: root
+        group: root
+        mode: "0600"
+      changed_when: false
+
+    - name: Harbor content | List the images Harbor lacks in set {{ harbor_content_set_name }}
+      ansible.builtin.command:
+        argv: "{{ harbor_content_helper_args + ['missing'] + harbor_content_helper_opts }}"
+      register: harbor_content_missing
+      changed_when: false
+
+    - name: Harbor content | Count the missing images of set {{ harbor_content_set_name }}
+      ansible.builtin.set_fact:
+        harbor_content_missing_count: >-
+          {{ (harbor_content_missing.stdout | regex_findall('missing=[0-9]+') | first).split('=') | last | int }}
+
+    - name: Harbor content | Load and push set {{ harbor_content_set_name }}
+      when: harbor_content_missing_count | int > 0
+      block:
+        - name: Harbor content | Size of the archive of set {{ harbor_content_set_name }}
+          ansible.builtin.uri:
+            url: "{{ harbor_content_set_url }}/{{ harbor_content_set.archive }}"
+            method: HEAD
+            validate_certs: true
+            timeout: 30
+          register: harbor_content_head
+
+        - name: Harbor content | Free space for set {{ harbor_content_set_name }}
+          ansible.builtin.command:
+            argv: [df, -B1, --output=avail, "{{ harbor_content_image_store }}", "{{ harbor_content_set_dir }}"]
+          register: harbor_content_df
+          changed_when: false
+
+        - name: Harbor content | Check there is room to load set {{ harbor_content_set_name }}
+          ansible.builtin.assert:
+            that:
+              - harbor_content_store_free | int >= harbor_content_store_need | int
+              - harbor_content_staging_free | int >= harbor_content_archive_bytes | int + 1073741824
+            fail_msg: >-
+              Set {{ harbor_content_set_name }} ({{ harbor_content_set.archive }},
+              {{ (harbor_content_archive_bytes | int / 1073741824) | round(1) }} GB) needs
+              {{ (harbor_content_store_need | int / 1073741824) | round(1) }} GB free in
+              {{ harbor_content_image_store }} (free: {{ (harbor_content_store_free | int / 1073741824) | round(1) }} GB)
+              and {{ ((harbor_content_archive_bytes | int + 1073741824) / 1073741824) | round(1) }} GB in
+              {{ harbor_content_staging_dir }} (free: {{ (harbor_content_staging_free | int / 1073741824) | round(1) }} GB).
+              Grow the disk (terraform/_envcommon/roles/registry.hcl), or set load_space_gb for the set
+              if the estimate (harbor_content_space_factor) is too high.
+            quiet: true
+          vars:
+            harbor_content_archive_bytes: "{{ harbor_content_head.content_length | default(0) | int }}"
+            harbor_content_store_free: "{{ harbor_content_df.stdout_lines[1] | trim | int }}"
+            harbor_content_staging_free: "{{ harbor_content_df.stdout_lines[2] | trim | int }}"
+            harbor_content_store_need: >-
+              {{ ((harbor_content_set.load_space_gb | float) * 1073741824) | int
+                 if harbor_content_set.load_space_gb is defined
+                 else ((harbor_content_archive_bytes | int) * (harbor_content_space_factor | float)) | int }}
+
+        # tmp_dest keeps the partial download on the data disk, not in root's home.
+        - name: Harbor content | Download the archive of set {{ harbor_content_set_name }}
+          ansible.builtin.get_url:
+            url: "{{ harbor_content_set_url }}/{{ harbor_content_set.archive }}"
+            dest: "{{ harbor_content_set_dir }}/{{ harbor_content_set.archive }}"
+            tmp_dest: "{{ harbor_content_set_dir }}"
+            checksum: "{{ harbor_content_set.checksum }}"
+            timeout: 120
+            owner: root
+            group: root
+            mode: "0600"
+          changed_when: false
+
+        - name: Harbor content | Load, tag and push set {{ harbor_content_set_name }}
+          ansible.builtin.command:
+            argv: >-
+              {{ harbor_content_helper_args + ['load'] + harbor_content_helper_opts
+                 + ['--archive', harbor_content_set_dir ~ '/' ~ harbor_content_set.archive] }}
+          environment:
+            DOCKER_CONFIG: "{{ harbor_content_docker_config }}"
+            TMPDIR: "{{ harbor_content_set_dir }}"
+          async: "{{ harbor_content_timeout | int }}"
+          poll: 30
+          register: harbor_content_loaded
+          changed_when: >-
+            (harbor_content_loaded.stdout | regex_findall('pushed=[0-9]+') | first).split('=') | last | int > 0
+
+    - name: Harbor content | Write the loaded marker of set {{ harbor_content_set_name }}
+      ansible.builtin.copy:
+        content: |
+          set={{ harbor_content_set_name }}
+          archive={{ harbor_content_set.dir }}/{{ harbor_content_set.archive }} {{ harbor_content_set.checksum }}
+          list={{ harbor_content_set.dir }}/{{ harbor_content_set.list }} {{ harbor_content_set.list_checksum }}
+        dest: "{{ harbor_content_marker }}"
+        owner: root
+        group: root
+        mode: "0600"
+  always:
+    - name: Harbor content | Remove the downloads of set {{ harbor_content_set_name }}
+      ansible.builtin.file:
+        path: "{{ harbor_content_set_dir }}"
+        state: absent
+      changed_when: false

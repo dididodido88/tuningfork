@@ -62,3 +62,11 @@ harbor_robots:
     description: CI pipelines pushing images and charts
     projects: [library, charts]
     actions: [pull, push]
+
+# --- Images and charts loaded into Harbor at the end of the deployment (roles/harbor_content) ---
+# Nothing is loaded until harbor_content_load names a set. Copy harbor_content_image_sets,
+# harbor_content_charts and harbor_content_helm from inventories/lab/group_vars/registry_servers.yml,
+# check every sha256 against this environment's mirror, and pick the sets for the deployment mode:
+#   standalone RKE2 app cluster:           [rke2, cert-manager, trust-manager, csi-driver-nfs, kube-prometheus-stack]
+#   Rancher, Rancher Server, app cluster:  rancher in place of rke2
+# harbor_content_load: []

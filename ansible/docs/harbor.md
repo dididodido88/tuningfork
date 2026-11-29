@@ -284,68 +284,81 @@ Argo CD: add a Helm repository of type OCI, URL `registry.lab.local/charts`, use
 `HelmRepository` with `type: oci`, `url: oci://registry.lab.local/charts` and a `secretRef` holding the
 `robot$k8s-pull` credentials.
 
-### Bringing images and charts in from the internet
+### Loading images and charts
 
-The registry has no internet access. Download on an internet-connected machine, transfer the files through
-your approved media and process, then push from a host that trusts the internal CA (e.g. the bastion).
+The registry has no internet access. Images and charts are downloaded on an internet-connected
+machine, carried in through your approved media and process, and put on the mirror (`/repo` on
+maestro, served as `https://maestro`). **`roles/harbor_content` then loads them into Harbor at the end
+of every registry deployment**: `playbooks/harbor.yml` imports `playbooks/harbor_content.yml`. Guide
+and options: [roles/harbor_content/README.md](../roles/harbor_content/README.md).
 
-**Images.** Prefer `skopeo copy --all`. It keeps every architecture and the image digest, so manifests that
-refer to `image@sha256:…` still work. `docker save` / `docker load` keep only one architecture and change the digest.
+**Layout on the mirror** (lab, 2026-11):
 
-```sh
-# Internet side
-skopeo copy --all docker://docker.io/library/nginx:1.27.3 oci-archive:nginx-1.27.3.tar
-sha256sum nginx-1.27.3.tar > SHA256SUMS
-
-# Inside
-sha256sum -c SHA256SUMS
-skopeo login registry.lab.local
-skopeo copy --all oci-archive:nginx-1.27.3.tar docker://registry.lab.local/library/nginx:1.27.3
-
-# Without skopeo (single architecture, new digest)
-#   internet side: docker pull … && docker save … -o nginx-1.27.3.tar
-#   inside:        docker load -i nginx-1.27.3.tar && docker tag … registry.lab.local/library/nginx:1.27.3 && docker push …
+```
+/repo/
+├── rancher/server/v2.15.3/          rancher_images_v2.15.3.tar.gz + .txt     → rancher/<image>
+├── rancher/rke2/v1.36.5+rke2r1/     rke2-images.linux-amd64.tar.gz + .txt    → rancher/<image> (standalone mode)
+├── kube-prometheus-stack/v93.9.0/   kube-prometheus-stack-93.9.0.tar.gz + .txt → mirror/<source registry>/<path>
+├── cert-manager/v1.21.3/            cert-manager-v1.21.3.tgz + .txt          → mirror/...
+├── trust-manager/v0.26.0/           trust-manager.v0.26.0.tgz + .txt         → mirror/...
+├── csi-driver-nfs/v4.13.6/          csi-driver-nfs-v4.13.6.tgz + .txt        → mirror/...
+├── helm/charts/<name>/<name>-<version>.tgz                                   → oci://registry.<domain>/charts/<name>
+└── helm/v4.3.1/helm-v4.3.1-linux-amd64.tar.gz                                (the loader's helm)
 ```
 
-Keep the upstream path below `library` (`registry.k8s.io/ingress-nginx/controller` →
-`registry.lab.local/library/ingress-nginx/controller`). Then a chart or manifest only needs its registry changed.
+Each set is pinned in `inventories/<ENV>/group_vars/registry_servers.yml`
+(`harbor_content_image_sets`): its folder, file names and the sha256 of the archive and the list.
+`harbor_content_load` picks the sets for the deployment mode, and `harbor_content_charts` pins each
+chart's file, `Chart.yaml` version and sha256.
 
-**Charts, with the images they deploy:**
+**Making a new image set** (internet side, with Docker and Rancher's scripts from the Rancher release
+page, e.g. `https://github.com/rancher/rancher/releases/download/v2.15.3/`):
+
+1. Write the image list, one image per line:
+   - Rancher's set: the release's `rancher-images.txt`, lines like `rancher/<image>:<tag>`;
+   - an application set: full references, such as `quay.io/jetstack/cert-manager-controller:v1.21.3`
+     or `docker.io/grafana/grafana:13.3.1-distroless`, never the short `grafana/grafana`. The image
+     lands at `mirror/<the line>`, which is where Terraform points the charts.
+
+   To find a chart's images:
+   ```sh
+   helm template x <chart>.tgz -f my-values.yaml | grep -oE 'image: *"?[^" ]+' | awk '{print $2}' | tr -d '"' | sort -u
+   ```
+2. Save it: `./rancher-save-images.sh --image-list <set>.txt --images <set>.tar.gz`.
+3. Hash both: `sha256sum <set>.tar.gz <set>.txt`.
+4. Inside, put both in a new versioned folder under `/repo`, and add the set and its two hashes to
+   `harbor_content_image_sets`, plus its name to `harbor_content_load`.
+5. Run `playbooks/harbor.yml`, or `playbooks/harbor_content.yml` on its own.
+
+A new chart goes in `/repo/helm/charts/<name>/`, with an entry in `harbor_content_charts`: `file`,
+the `version` exactly as in its `Chart.yaml` (`tar -xzOf <tgz> <name>/Chart.yaml | grep ^version`),
+and its sha256.
+
+`docker save` keeps one architecture and gives images new digests. That is fine for images referred
+to by tag. If a chart pins an image by digest (ingress-nginx does this), clear the digest in the values
+(e.g. `controller.image.digest=""`).
+
+**By hand (fallback):** on a host with Docker that trusts the internal CA, logged in as a Harbor
+administrator:
 
 ```sh
-# Internet side
-helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-helm pull ingress-nginx/ingress-nginx --version 4.11.3                     # classic repository
-helm pull oci://registry-1.docker.io/bitnamicharts/redis --version 20.2.1  # OCI registry
-
-# List the images the chart deploys with your values (options you enable may add more)
-helm template x ingress-nginx-4.11.3.tgz -f my-values.yaml \
-  | grep -oE 'image: *"?[^" ]+' | awk '{print $2}' | tr -d '"' | sort -u
-# …then skopeo copy --all each image to an oci-archive as above
-
-sha256sum *.tgz *.tar > SHA256SUMS
-
-# Inside
-sha256sum -c SHA256SUMS
+docker login registry.lab.local
+./rancher-load-images.sh --image-list rancher_images_v2.15.3.txt --images rancher_images_v2.15.3.tar.gz \
+  --registry registry.lab.local
+./rancher-load-images.sh --image-list cert-manager-v1.21.3.txt --images cert-manager-v1.21.3.tgz \
+  --registry registry.lab.local/mirror
 helm registry login registry.lab.local
-helm push ingress-nginx-4.11.3.tgz oci://registry.lab.local/charts
-skopeo copy --all oci-archive:controller-v1.11.3.tar \
-  docker://registry.lab.local/library/ingress-nginx/controller:v1.11.3
+helm push cert-manager-v1.21.3.tgz oci://registry.lab.local/charts
 ```
 
-Install, pointing the chart's images at Harbor. Value names differ between charts, so check
-`helm show values`. Many charts have a global setting (`global.imageRegistry`, `global.image.registry`).
+The script doesn't stop on errors, so read its output. Its lines must already carry the project:
+`docker.io/rancher/...` (RKE2's list) would go to a project called `docker.io`.
 
-```sh
-helm show values oci://registry.lab.local/charts/ingress-nginx --version 4.11.3
-helm install ingress oci://registry.lab.local/charts/ingress-nginx --version 4.11.3 \
-  -n ingress-nginx --create-namespace \
-  --set controller.image.registry=registry.lab.local \
-  --set controller.image.image=library/ingress-nginx/controller
-```
-
-If an image is pinned by digest in the chart (ingress-nginx does this), the copy must keep the digest
-(`skopeo copy --all`). Otherwise, clear the digest in the values (e.g. `controller.image.digest=""`).
+**An image for the organisation's own use** (`library`): `docker pull`, `docker save` and carry the
+file in; then `docker load`, `docker tag … registry.lab.local/library/<path>:<tag>` and `docker push`.
+Keep the upstream path below `library` (`registry.lab.local/library/ingress-nginx/controller`).
+`skopeo copy --all` (to an `oci-archive:`) keeps every architecture and the digest, if a manifest
+pins one.
 
 ### Troubleshooting pushes and pulls
 

@@ -1,0 +1,22 @@
+---
+# Load the container images and Helm charts from the mirror into Harbor: the RKE2 or Rancher images,
+# the application images (cert-manager, trust-manager, csi-driver-nfs, kube-prometheus-stack) and
+# the charts. playbooks/harbor.yml imports this at its end, once Harbor is installed and its projects
+# exist; it also runs on its own. Settings: harbor_content_* in
+# inventories/<ENV>/group_vars/registry_servers.yml. Guide: docs/harbor.md, "Loading images and charts".
+
+- name: Harbor images and charts
+  hosts: registry_servers
+  become: true
+  gather_facts: true
+  # The mirror (env_repo_base_url) is HTTPS with a certificate from the internal CA.
+  pre_tasks:
+    - name: Check the internal CA is trusted (playbooks/certificates.yml ran)
+      ansible.builtin.import_role:
+        name: certificates
+        tasks_from: verify_trust
+      tags: [always]
+  roles:
+    # Also tagged harbor: loading is part of deploying the registry.
+    - role: harbor_content
+      tags: [harbor, harbor_content]

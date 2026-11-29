@@ -1,0 +1,15 @@
+---
+# Derived values; change the defaults instead.
+harbor_content_api: "https://{{ harbor_content_registry }}/api/v2.0"
+harbor_content_helper: /usr/local/sbin/harbor-content-load
+
+# Temporary logins (removed at the end of every run).
+harbor_content_auth_dir: "{{ harbor_content_staging_dir }}/auth"
+harbor_content_curl_auth: "{{ harbor_content_auth_dir }}/curl.cfg"
+harbor_content_docker_config: "{{ harbor_content_auth_dir }}/docker"
+harbor_content_helm_home: "{{ harbor_content_auth_dir }}/helm"
+
+harbor_content_helm_dir: "{{ harbor_content_tools_dir }}/helm/{{ harbor_content_helm.version }}"
+harbor_content_helm_bin: "{{ harbor_content_helm_dir }}/{{ harbor_content_helm.member }}"
+
+harbor_content_checksum_re: '^sha256:[0-9a-fA-F]{64}$'

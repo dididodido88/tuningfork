@@ -1,0 +1,83 @@
+---
+# Harbor content, in order: pre-checks, the helper script and helm, then (with temporary logins)
+# each image set in harbor_content_load and each chart. Settings: harbor_content_* in
+# inventories/<ENV>/group_vars/registry_servers.yml. Nothing runs in check mode: every step
+# depends on what Harbor and the mirror hold.
+- name: Harbor content | Load images and charts into Harbor
+  when:
+    - harbor_content_manage | bool
+    - not ansible_check_mode
+    - harbor_content_load | length > 0 or harbor_content_charts | length > 0
+  tags: [harbor_content]
+  block:
+    - name: Harbor content | Pre-checks
+      ansible.builtin.import_tasks: preflight.yml
+
+    - name: Harbor content | Helper script and helm
+      ansible.builtin.import_tasks: tools.yml
+
+    - name: Harbor content | Temporary logins, image sets and charts
+      block:
+        - name: Harbor content | Create the temporary login folders
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+          loop:
+            - "{{ harbor_content_auth_dir }}"
+            - "{{ harbor_content_helm_home }}"
+          changed_when: false
+
+        # Read by the helper's curl calls to the Harbor API (-K), so the password is never on a
+        # command line. Base64 needs no quoting.
+        - name: Harbor content | Write the Harbor API login for the helper
+          ansible.builtin.copy:
+            content: |
+              header = "Authorization: Basic {{ ('admin:' ~ harbor_content_admin_password) | b64encode }}"
+            dest: "{{ harbor_content_curl_auth }}"
+            owner: root
+            group: root
+            mode: "0600"
+          changed_when: false
+          no_log: true
+
+        - name: Harbor content | Log Docker in to Harbor as admin
+          ansible.builtin.command:
+            argv:
+              - docker
+              - --config
+              - "{{ harbor_content_docker_config }}"
+              - login
+              - "{{ harbor_content_registry }}"
+              - --username
+              - admin
+              - --password-stdin
+            stdin: "{{ harbor_content_admin_password }}"
+          changed_when: false
+          no_log: true
+
+        - name: Harbor content | Load the image sets
+          ansible.builtin.include_tasks: image_set.yml
+          loop: "{{ harbor_content_load }}"
+          loop_control:
+            loop_var: harbor_content_set_name
+          vars:
+            harbor_content_set: "{{ harbor_content_image_sets[harbor_content_set_name] }}"
+
+        - name: Harbor content | Push the charts
+          ansible.builtin.include_tasks: chart.yml
+          loop: "{{ harbor_content_charts }}"
+          loop_control:
+            loop_var: harbor_content_chart
+            label: "{{ harbor_content_chart.name }} {{ harbor_content_chart.version }}"
+      always:
+        - name: Harbor content | Remove the temporary logins and downloads
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ harbor_content_auth_dir }}"
+            - "{{ harbor_content_staging_dir }}/charts"
+          changed_when: false

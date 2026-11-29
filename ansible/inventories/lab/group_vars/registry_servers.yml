@@ -62,3 +62,94 @@ harbor_robots:
     description: CI pipelines pushing images and charts
     projects: [library, charts]
     actions: [pull, push]
+
+# --- Images and charts loaded into Harbor at the end of the deployment (roles/harbor_content) ---
+# Every file comes from the mirror, pinned by sha256 (values checked on maestro 2026-11-29).
+# Archives are `docker save` files (rancher-save-images.sh); images are named as
+# rancher-load-images.sh does: <registry_path>/<line>, or <registry_path>/rancher/<line> for a line
+# without '/'. Guide: docs/harbor.md, "Loading images and charts".
+harbor_content_image_sets:
+  # Rancher v2.15.3: every Rancher and RKE2 image (it covers the rke2 set), into rancher/<image>.
+  rancher:
+    dir: rancher/server/v2.15.3
+    archive: rancher_images_v2.15.3.tar.gz
+    checksum: "sha256:8a687dfaa76fe5a5679c40a9df13164f1b531f82b5293be47939a708d2e4969f"
+    list: rancher_images_v2.15.3.txt
+    list_checksum: "sha256:59585c2a7bfd82d3022fcfec1470cb27580094c40ef5574bfa39a3638d0dfb43"
+    registry_path: ""
+  # RKE2's own image archive (release v1.36.5+rke2r1; hashes from its sha256sum-amd64.txt). Its lines
+  # are docker.io/rancher/<image>, so strip_prefix puts them in rancher/<image> too.
+  rke2:
+    dir: rancher/rke2/v1.36.5+rke2r1
+    archive: rke2-images.linux-amd64.tar.gz
+    checksum: "sha256:099e0c565b6bb8275c6b18ad3b0fa9ac70adb0ab901ecdc60b966c95547e85c8"
+    list: rke2-images.linux-amd64.txt
+    list_checksum: "sha256:b501891895be418ea65e3d338b0b984f83bb4641a5fbb081ddd7d982ecd6cd96"
+    registry_path: ""
+    strip_prefix: docker.io/
+  # The application images go to mirror/<source registry>/<path>, where Terraform's
+  # app-cluster-config and rancher-config point the charts.
+  kube-prometheus-stack:
+    dir: kube-prometheus-stack/v93.9.0
+    archive: kube-prometheus-stack-93.9.0.tar.gz
+    checksum: "sha256:165e0a71aa5f3d51250cbeccfa24a00c82eb5f3bd45bde1ca5fbd1643a290c57"
+    list: kube-prometheus-stack-93.9.0.txt
+    list_checksum: "sha256:09bffa6713b9fba301e6b8964e9e137ee49dee4bdea4b9ea8c9a2c8f10b27f6d"
+    registry_path: mirror
+  cert-manager:
+    dir: cert-manager/v1.21.3
+    archive: cert-manager-v1.21.3.tgz
+    checksum: "sha256:29ae8e70adcfc8448649d8e1ab07be8eedfbf58fa44bcbc071dbf4cc24861ff5"
+    list: cert-manager-v1.21.3.txt
+    list_checksum: "sha256:9ce8d0c461a6d694e47c01f1f95ae74f67c8003e5ff46d9fe05eb3135bdba844"
+    registry_path: mirror
+  trust-manager:
+    dir: trust-manager/v0.26.0
+    archive: trust-manager.v0.26.0.tgz
+    checksum: "sha256:70489395b09c127ec5dd1e5e38f1b6afbda020b7defc90f7e83668e3a0e4fd9b"
+    list: trust-manager.v0.26.0.txt
+    list_checksum: "sha256:bdac70d35d203c276dde403876181c947ae245751c061861647b6e8dcd36bb6d"
+    registry_path: mirror
+  csi-driver-nfs:
+    dir: csi-driver-nfs/v4.13.6
+    archive: csi-driver-nfs-v4.13.6.tgz
+    checksum: "sha256:bce8bb806493fecdec13f52c47a876f8db75c397696929e7c1079fc905cb3bf2"
+    list: csi-driver-nfs-v4.13.6.txt
+    list_checksum: "sha256:6b2a73baeff5b6a9f272c509f1fc946b9524a667a63ddf35ab86ae04ceaf0075"
+    registry_path: mirror
+
+# Which sets this environment loads, by deployment mode:
+#   standalone RKE2 app cluster:           [rke2, cert-manager, trust-manager, csi-driver-nfs, kube-prometheus-stack]
+#   Rancher, Rancher Server, app cluster:  rancher in place of rke2 (lab)
+harbor_content_load: [rancher, cert-manager, trust-manager, csi-driver-nfs, kube-prometheus-stack]
+
+# Charts from {{ env_repo_base_url }}/helm/charts/<name>/<file>, pushed to oci://registry.<domain>/charts.
+# version is exactly the one in Chart.yaml.
+harbor_content_charts:
+  - name: cert-manager
+    file: cert-manager-v1.21.3.tgz
+    version: v1.21.3
+    checksum: "sha256:9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17"
+  - name: csi-driver-nfs
+    file: csi-driver-nfs-4.13.6.tgz
+    version: "4.13.6"
+    checksum: "sha256:4b471fb134bfea4fcaa3dc3342a67acd646431b746c673c978327353db5d22da"
+  - name: kube-prometheus-stack
+    file: kube-prometheus-stack-93.9.0.tgz
+    version: "93.9.0"
+    checksum: "sha256:b45d041d3f97c645c13dabc5d54af4cb1409644317b81eb2490be20cb2d6e718"
+  - name: rancher
+    file: rancher-2.15.3.tgz
+    version: "2.15.3"
+    checksum: "sha256:343888c66421a9f5666b562cdfeca751d63da994edbe7b1b36752f8ffcf5ecd4"
+  - name: trust-manager
+    file: trust-manager-v0.26.0.tgz
+    version: v0.26.0
+    checksum: "sha256:9230abdfe42580c7dd2996432d1bf6a2521b659a7f38e26c3b9a91e8033ea5b6"
+
+harbor_content_helm:
+  version: v4.3.1
+  dir: helm/v4.3.1
+  archive: helm-v4.3.1-linux-amd64.tar.gz
+  member: linux-amd64/helm
+  checksum: "sha256:0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b"

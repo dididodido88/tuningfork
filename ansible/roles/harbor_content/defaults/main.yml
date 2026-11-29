@@ -1,0 +1,78 @@
+---
+# Loads container images and Helm charts from the mirror into Harbor, at the end of the registry
+# deployment (playbooks/harbor.yml imports playbooks/harbor_content.yml). Harbor must be installed
+# and initialised (roles/harbor), with every target project already created.
+#
+# Image sets. Each set is a `docker save` archive and its image list in one folder of the mirror:
+# <env_repo_base_url>/<dir>/<archive> and <dir>/<list>. rancher-save-images.sh makes them; RKE2's
+# own rke2-images.linux-amd64.tar.gz is one too. Images are named as rancher-load-images.sh
+# (Rancher v2.15.3) names them: registry.<domain>/<registry_path>/<line> when the line contains a
+# '/', otherwise registry.<domain>/<registry_path>/rancher/<line>. strip_prefix removes a prefix
+# (docker.io/) from the target only. The first part of every target path must be an existing
+# Harbor project, or nothing is pushed.
+#
+# harbor_content_image_sets is the catalogue, keyed by set name. Each entry has:
+#   dir            folder below env_repo_base_url, e.g. rancher/server/v2.15.3
+#   archive        the .tar.gz/.tgz file, and checksum: "sha256:<hash>"
+#   list           the image list, and list_checksum: "sha256:<hash>"
+#   registry_path  "" (rancher/<image>) or a project such as mirror (mirror/<source registry>/<path>)
+#   strip_prefix   optional, e.g. docker.io/ for RKE2's list
+#   load_space_gb  optional: free space needed in harbor_content_image_store to load the archive;
+#                  by default the archive size times harbor_content_space_factor
+# harbor_content_load names the sets this environment loads, in order. Pick by deployment mode:
+#   standalone RKE2 app cluster: rke2 plus the application sets;
+#   Rancher, Rancher Server and app cluster: rancher (it covers every RKE2 image) plus the same.
+#
+# A loaded set leaves a marker in harbor_content_marker_dir, named after its archive and list
+# checksums, and isn't looked at again: a second run makes no download and no change. Set
+# harbor_content_verify: true (-e harbor_content_verify=true) to check every image in Harbor
+# again and push only what is missing.
+#
+# Charts. Each entry of harbor_content_charts is a chart .tgz at
+# <env_repo_base_url>/<harbor_content_charts_dir>/<name>/<file>, pushed to the project
+# harbor_content_chart_project as oci://registry.<domain>/<project>/<name>:<version>. version is
+# exactly the one in the chart's Chart.yaml (cert-manager's is v1.21.3) and is checked after the
+# download. A chart Harbor already has isn't downloaded again.
+#
+# Helm comes from the mirror (harbor_content_helm), unpacked under harbor_content_tools_dir. It
+# isn't put on PATH.
+#
+# Pushes use Harbor's local admin (vault_harbor_admin_password), as roles/harbor does: rancher and
+# mirror accept pushes from administrators only. Every login is temporary and removed at the end.
+
+harbor_content_manage: true
+
+harbor_content_image_sets: {}
+harbor_content_load: []
+
+harbor_content_charts: []
+harbor_content_charts_dir: helm/charts
+harbor_content_chart_project: charts
+
+# Helm from <env_repo_base_url>/<dir>/<archive>; member is the binary inside the archive.
+harbor_content_helm:
+  version: v4.3.1
+  dir: helm/v4.3.1
+  archive: helm-v4.3.1-linux-amd64.tar.gz
+  member: linux-amd64/helm
+  checksum: ""
+
+# Registry name and admin login, the same values roles/harbor uses.
+harbor_content_registry: "{{ harbor_hostname | default('registry.' ~ env_domain) }}"
+harbor_content_admin_password: "{{ vault_harbor_admin_password | default('') }}"
+
+# Archives are downloaded here, on the data disk (/tmp is small and noexec), and removed after use.
+harbor_content_staging_dir: /srv/harbor/content-staging
+harbor_content_marker_dir: /srv/harbor/content-loaded
+harbor_content_tools_dir: /usr/local/lib/harbor-content
+
+# Docker's image store. With the containerd image store (Docker 29) it is containerd's root.
+# Loaded, an archive takes about 4 times its compressed size (measured on maestro: the Rancher
+# set, 14 GB, plus the application sets took 57 GB).
+harbor_content_image_store: /var/lib/containerd
+harbor_content_space_factor: 4.5
+
+harbor_content_verify: false
+
+# Longest a set may take to load and push, in seconds.
+harbor_content_timeout: 14400

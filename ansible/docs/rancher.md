@@ -54,7 +54,7 @@ the internet-connected download machine:
 | `rke2-images-all.linux-amd64.txt` | same release (the image list, not uploaded to the mirror) | - |
 | `rke2-selinux-<v>.el9.noarch.rpm` | `https://github.com/rancher/rke2-selinux/releases` | `rancher/rke2/<rke2_version>/` |
 | `rancher-<version>.tgz` (the chart) | `https://releases.rancher.com/server-charts/stable/` | `helm/charts/rancher/`; Terraform reads it there, on maestro |
-| `rancher-images.txt` | `https://github.com/rancher/rancher/releases/download/<version>/` (the image list) | - |
+| `rancher-images.txt`, `rancher-save-images.sh` | `https://github.com/rancher/rancher/releases/download/<version>/` (the image list and the script that saves it) | the list and the saved archive: `rancher/server/<version>/` (see below) |
 
 ```sh
 V=v1.36.5+rke2r1                                  # example: the version you chose
@@ -88,32 +88,26 @@ same release, which you checked above.
 ### Images into Harbor
 
 Every image keeps its path and goes into the Harbor project `rancher`:
-`docker.io/rancher/hardened-kubernetes:<tag>` becomes `registry.<domain>/rancher/hardened-kubernetes:<tag>`.
+`rancher/hardened-kubernetes:<tag>` becomes `registry.<domain>/rancher/hardened-kubernetes:<tag>`.
 RKE2 pulls its system images from there (`system-default-registry`), and Rancher pulls its own
 (`systemDefaultRegistry`).
 
-On the download machine, save each image (all architectures) to an archive:
+On the download machine, save Rancher's image list with Rancher's script from the same release:
 
 ```sh
-mkdir -p images
-cat rke2-images-all.linux-amd64.txt rancher-images.txt | sed 's#^docker.io/##' | sort -u > images.txt
-while read -r img; do
-  skopeo copy --all "docker://docker.io/$img" "oci-archive:images/$(echo "$img" | tr '/:' '__').tar:$img"
-done < images.txt
+./rancher-save-images.sh --image-list rancher-images.txt --images rancher_images_<version>.tar.gz
+sha256sum rancher_images_<version>.tar.gz rancher-images.txt
 ```
 
-Carry `images/` and `images.txt` inside, then push with a Harbor login that may push to
-`rancher` (the admin, or a project maintainer):
+Inside, put both files in `/repo/rancher/server/<version>/` on maestro. Pin them in
+`harbor_content_image_sets` (`inventories/<ENV>/group_vars/registry_servers.yml`). Then
+`playbooks/harbor.yml` loads them into Harbor at the end of the registry deployment (`roles/harbor_content`;
+[harbor.md](harbor.md), "Loading images and charts").
 
-```sh
-skopeo login registry.lab.local
-while read -r img; do
-  skopeo copy --all "oci-archive:images/$(echo "$img" | tr '/:' '__').tar:$img" "docker://registry.lab.local/$img"
-done < images.txt
-```
-
-`rancher-images.txt` lists every image Rancher can deploy, including the ones for downstream
-clusters. That is several hundred images; Harbor's 200 GB data disk holds them.
+The list holds every image Rancher can deploy, downstream clusters included, and so every RKE2 image.
+For v2.15.3 that is a 14 GB archive. Loaded, it takes about four times that in the registry's
+`/var/lib/containerd`, so that disk must be 100 GB. A standalone RKE2 cluster without Rancher loads RKE2's own
+`rke2-images.linux-amd64.tar.gz` instead (the `rke2` set).
 
 ## 3. Run
 

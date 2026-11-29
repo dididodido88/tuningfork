@@ -18,7 +18,7 @@ After four preparation steps, each host gets three layers, and the SIEM VM a fou
 | 2. Common OS | Settings every host of an OS family gets | `linux`, `windows`, `windows_server`, `windows_desktop` | `linux_common.yml`, `windows_common.yml` | `linux_common`, `windows_common`, `windows_server_common`, `windows_desktop_common` |
 | 2. CLI tools | btop, htop, jq, yq, tree, ripgrep, fd, bat, SELinux utilities (semanage, audit2allow) | `rocky9` | `cli_tools.yml` | `cli_tools` |
 | 2. AD logins | Join Active Directory; AD + local logins, home directories, SSH and sudo by AD group (when `sssd_ad_enabled`) | `rocky9` | `sssd_ad.yml` | `sssd_ad` |
-| 3. Server role | What the host is for | `nas_servers`, `db_servers`, `registry_servers` | `nas_server.yml`, `database_server.yml`, `harbor.yml` | `nas_server`, `database_server`, `harbor` |
+| 3. Server role | What the host is for | `nas_servers`, `db_servers`, `registry_servers` | `nas_server.yml`, `database_server.yml`, `harbor.yml` (which ends with `harbor_content.yml`) | `nas_server`, `database_server`, `harbor`, `harbor_content` |
 | 3. Kubernetes clients | kubectl on `kubectl_hosts`; bastion tools (helm, k9s, kubectx/kubens), shared cluster contexts | `kubectl_hosts`, `k8s_bastions` | `kubectl.yml`, `k8s_bastion.yml` | `kubectl`, `k8s_bastion` |
 | 3. Rancher cluster | Load balancer (keepalived virtual IP, HAProxy round robin with health checks); RKE2 from the mirror, images from Harbor. Rancher Server itself: Terraform (`terraform/k8s`), by hand | `lb_rancher`, `rke2_rancher` | `load_balancer.yml`, `rke2_rancher.yml` | `load_balancer`, `rke2_server` |
 | 3. Application cluster | RKE2 for the application workloads, with a `/scratch` disk: standalone (Ansible installs RKE2) or managed by Rancher (`app_cluster_rancher_managed`), behind `lb-app` | `lb_app`, `rke2_app` | `load_balancer.yml`, `rke2_app.yml` | `load_balancer`, `rke2_server` |
@@ -188,6 +188,10 @@ registry, at `https://registry.<domain>` (lab: the host `registry.lab.local` its
   include the `registry` name.
 - It then initialises Harbor through its API: AD logins (LDAPS; the local `admin` and robot accounts stay usable),
   projects (`library` public, `charts`), AD group roles, robot accounts (`k8s-pull`, `ci-push`) and garbage collection.
+- At the end it loads the images and Helm charts from the mirror (`playbooks/harbor_content.yml`, role
+  `harbor_content`): the Rancher or RKE2 images into `rancher`, the application images into `mirror`, and the
+  charts into `charts`. Each archive is pinned by sha256; a loaded set isn't downloaded again.
+  See [roles/harbor_content/README.md](roles/harbor_content/README.md).
 - Clients use `registry.lab.local/<project>/<image>:<tag>` and `oci://registry.lab.local/charts/<chart>`.
 - CIS 3.3.1 (IP forwarding off) is turned off for `registry_servers` (`playbooks/group_vars/registry_servers.yml`),
   because Docker needs forwarding for its published ports.

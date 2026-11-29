@@ -1,0 +1,91 @@
+---
+# Nothing is downloaded or pushed until these pass.
+- name: Harbor content | Check the settings
+  ansible.builtin.assert:
+    that:
+      - (env_repo_base_url | default('')) is match('^https?://')
+      - harbor_content_admin_password | length >= 8 and harbor_content_admin_password != 'CHANGEME'
+      - harbor_content_unknown_sets | length == 0
+      - harbor_content_bad_sets | length == 0
+      - harbor_content_bad_charts | length == 0
+      - >-
+        harbor_content_charts | length == 0
+        or (harbor_content_helm.checksum | default('')) is match(harbor_content_checksum_re)
+    fail_msg: >-
+      Set env_repo_base_url (inventories/<ENV>/group_vars/all/main.yml) and vault_harbor_admin_password.
+      In inventories/<ENV>/group_vars/registry_servers.yml: every name in harbor_content_load must be
+      in harbor_content_image_sets (unknown: {{ harbor_content_unknown_sets | join(', ') or 'none' }}),
+      with dir, archive, list, checksum and list_checksum ("sha256:<hash>")
+      (incomplete: {{ harbor_content_bad_sets | join(', ') or 'none' }}); every chart needs name,
+      file, version and checksum (incomplete: {{ harbor_content_bad_charts | join(', ') or 'none' }});
+      and harbor_content_helm.checksum is required when there are charts.
+    quiet: true
+  vars:
+    harbor_content_unknown_sets: "{{ harbor_content_load | difference(harbor_content_image_sets.keys() | list) }}"
+    harbor_content_bad_sets: >-
+      {%- set out = [] -%}
+      {%- for n in harbor_content_load if n in harbor_content_image_sets -%}
+      {%-   set s = harbor_content_image_sets[n] -%}
+      {%-   if not (s.dir | default('')) or not (s.archive | default('')) or not (s.list | default(''))
+             or not ((s.checksum | default('')) is match(harbor_content_checksum_re))
+             or not ((s.list_checksum | default('')) is match(harbor_content_checksum_re)) -%}
+      {%-     set _ = out.append(n) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+    harbor_content_bad_charts: >-
+      {%- set out = [] -%}
+      {%- for c in harbor_content_charts -%}
+      {%-   if not (c.name | default('')) or not (c.file | default('')) or not (c.version | default(''))
+             or not ((c.checksum | default('')) is match(harbor_content_checksum_re)) -%}
+      {%-     set _ = out.append(c.name | default('(no name)')) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Harbor content | Wait until Harbor is healthy
+  ansible.builtin.uri:
+    url: "{{ harbor_content_api }}/health"
+    validate_certs: true
+    timeout: 30
+  register: harbor_content_health
+  until: harbor_content_health.json is defined and harbor_content_health.json.status == 'healthy'
+  retries: 30
+  delay: 10
+
+# Projects named by registry_path and the chart project. Lines that carry their own project
+# (registry_path "") are checked by the helper before anything is pushed.
+- name: Harbor content | Look up the target projects
+  ansible.builtin.uri:
+    url: "{{ harbor_content_api }}/projects/{{ item }}"
+    headers:
+      X-Is-Resource-Name: "true"
+    url_username: admin
+    url_password: "{{ harbor_content_admin_password }}"
+    force_basic_auth: true
+    validate_certs: true
+    timeout: 30
+    status_code: [200, 404]
+  loop: "{{ harbor_content_projects }}"
+  register: harbor_content_project_lookup
+  vars:
+    harbor_content_projects: >-
+      {{ (harbor_content_load
+          | map('extract', harbor_content_image_sets)
+          | map(attribute='registry_path', default='')
+          | select | map('split', '/') | map('first') | list
+          + ([harbor_content_chart_project] if harbor_content_charts | length > 0 else []))
+         | unique }}
+
+- name: Harbor content | Check the target projects exist
+  ansible.builtin.assert:
+    that:
+      - harbor_content_missing_projects | length == 0
+    fail_msg: >-
+      Harbor has no project {{ harbor_content_missing_projects | join(', ') }}. Add it to harbor_projects
+      in inventories/<ENV>/group_vars/registry_servers.yml and run playbooks/harbor.yml (roles/harbor
+      creates the projects).
+    quiet: true
+  vars:
+    harbor_content_missing_projects: >-
+      {{ harbor_content_project_lookup.results | selectattr('status', 'equalto', 404) | map(attribute='item') | list }}

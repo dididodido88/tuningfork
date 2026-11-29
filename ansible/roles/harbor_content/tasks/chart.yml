@@ -1,0 +1,96 @@
+---
+# One chart (harbor_content_chart). Included from main.yml. helm push tags the chart with the
+# version in its Chart.yaml, so a chart Harbor already has at that version is left alone.
+- name: Harbor content | Look up chart {{ harbor_content_chart.name }}
+  ansible.builtin.uri:
+    url: "{{ harbor_content_api }}/projects/{{ harbor_content_chart_project }}/repositories/{{ harbor_content_chart_ref }}"
+    url_username: admin
+    url_password: "{{ harbor_content_admin_password }}"
+    force_basic_auth: true
+    validate_certs: true
+    timeout: 30
+    status_code: [200, 404]
+  register: harbor_content_chart_lookup
+  vars:
+    harbor_content_chart_ref: "{{ harbor_content_chart.name }}/artifacts/{{ harbor_content_chart.version }}"
+
+- name: Harbor content | Download and push chart {{ harbor_content_chart.name }}
+  when: harbor_content_chart_lookup.status == 404
+  vars:
+    harbor_content_chart_file: "{{ harbor_content_staging_dir }}/charts/{{ harbor_content_chart.file }}"
+    # A private helm home under the temporary login folder, removed at the end of the run.
+    harbor_content_helm_env:
+      HELM_REGISTRY_CONFIG: "{{ harbor_content_helm_home }}/registry.json"
+      HELM_CONFIG_HOME: "{{ harbor_content_helm_home }}/config"
+      HELM_CACHE_HOME: "{{ harbor_content_helm_home }}/cache"
+      HELM_DATA_HOME: "{{ harbor_content_helm_home }}/data"
+  block:
+    - name: Harbor content | Create the chart staging folder for {{ harbor_content_chart.name }}
+      ansible.builtin.file:
+        path: "{{ harbor_content_staging_dir }}/charts"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      changed_when: false
+
+    - name: Harbor content | Download chart {{ harbor_content_chart.name }}
+      ansible.builtin.get_url:
+        url: "{{ env_repo_base_url }}/{{ harbor_content_charts_dir }}/{{ harbor_content_chart.name }}/{{ harbor_content_chart.file }}"
+        dest: "{{ harbor_content_chart_file }}"
+        checksum: "{{ harbor_content_chart.checksum }}"
+        owner: root
+        group: root
+        mode: "0600"
+      changed_when: false
+
+    - name: Harbor content | Read Chart.yaml of {{ harbor_content_chart.name }}
+      ansible.builtin.command:
+        argv: ["{{ harbor_content_helm_bin }}", show, chart, "{{ harbor_content_chart_file }}"]
+      environment: "{{ harbor_content_helm_env }}"
+      register: harbor_content_chart_yaml
+      changed_when: false
+
+    - name: Harbor content | Check the name and version of chart {{ harbor_content_chart.name }}
+      ansible.builtin.assert:
+        that:
+          - (harbor_content_chart_meta.name | string) == harbor_content_chart.name
+          - (harbor_content_chart_meta.version | string) == (harbor_content_chart.version | string)
+        fail_msg: >-
+          {{ harbor_content_chart.file }} is chart {{ harbor_content_chart_meta.name }} version
+          {{ harbor_content_chart_meta.version }}, but harbor_content_charts says {{ harbor_content_chart.name }}
+          {{ harbor_content_chart.version }}. Set version exactly as in Chart.yaml.
+        quiet: true
+      vars:
+        harbor_content_chart_meta: "{{ harbor_content_chart_yaml.stdout | from_yaml }}"
+
+    - name: Harbor content | Log helm in to Harbor for {{ harbor_content_chart.name }}
+      ansible.builtin.command:
+        argv:
+          - "{{ harbor_content_helm_bin }}"
+          - registry
+          - login
+          - "{{ harbor_content_registry }}"
+          - --username
+          - admin
+          - --password-stdin
+        stdin: "{{ harbor_content_admin_password }}"
+      environment: "{{ harbor_content_helm_env }}"
+      changed_when: false
+      no_log: true
+
+    - name: Harbor content | Push to Harbor chart {{ harbor_content_chart.name }}
+      ansible.builtin.command:
+        argv:
+          - "{{ harbor_content_helm_bin }}"
+          - push
+          - "{{ harbor_content_chart_file }}"
+          - oci://{{ harbor_content_registry }}/{{ harbor_content_chart_project }}
+      environment: "{{ harbor_content_helm_env }}"
+      changed_when: true
+  always:
+    - name: Harbor content | Remove the download of chart {{ harbor_content_chart.name }}
+      ansible.builtin.file:
+        path: "{{ harbor_content_chart_file }}"
+        state: absent
+      changed_when: false

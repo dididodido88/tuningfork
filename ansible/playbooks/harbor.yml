@@ -19,3 +19,8 @@
   roles:
     - role: harbor
       tags: [harbor]
+
+# At the end of the registry deployment, once Harbor is healthy and its projects exist: load the
+# images and charts from the mirror (roles/harbor_content).
+- name: Load images and charts into Harbor
+  ansible.builtin.import_playbook: harbor_content.yml
