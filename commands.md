@@ -108,3 +108,32 @@ If the second run reports `changed` above 0, also run
 `grep -B3 '^changed:' /root/registry-run2.log | grep TASK`.
 
 **Paste back:** the lint output and both recaps (and the `TASK` lines, if any).
+
+---
+
+## 2026-12-01: rancher-config on the new Rancher (plan hung on the System project)
+
+**Why:** with a fresh state, the plan read Rancher's `System` project before the bootstrap
+existed, so the provider had no URL or token yet and the read hung. 903f8c7 makes that read wait
+for the bootstrap. For this first apply, before any `app` node has joined, also leave out the two
+settings that need a running cluster: the CA file and Traefik's certificate secret.
+
+```sh
+cd /srv/tuningfork && git pull
+cd terraform/k8s/lab/rancher-config
+# In terragrunt.hcl, for this first apply only:
+#   app_cluster_ace_ca_file      = null
+#   app_cluster_certificate_name = null
+# then type the secrets at the prompts in the header of terragrunt.hcl, and:
+terragrunt apply
+```
+
+Then join the app nodes from `ansible/` (`site.yml --limit 'lb_app:rke2_app'`, until
+`changed=0`), fetch the CA, put both settings back, and apply again:
+
+```sh
+ansible -i inventories/lab node01.lab.local -b -m ansible.builtin.fetch \
+  -a "src=/var/lib/rancher/rke2/server/tls/server-ca.crt dest=/srv/security/certificates/files/lab.local/app/rke2-server-ca.crt flat=true"
+```
+
+**Paste back:** the end of each apply (the `Apply complete` line, or the error).
