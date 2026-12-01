@@ -70,33 +70,17 @@ shows only creates, which is expected. `exit=1` is an error.
 
 ---
 
-## 2026-12-01: sentinel, second run after the CIS and filesystems fixes
+## 2026-12-01: sentinel, run until `changed=0`
 
-**Why:**
-
-- **CIS 6.2.2.2:** the CIS pre-checks now create `/etc/systemd/journald.conf.d`, which fixed the
-  first run.
-- **`/var/ossec` disk:** the second run then refused `/dev/sde`. The disk itself is a sound GPT:
-  `blkid -p`, `fdisk` and `parted` all say `gpt`, and both headers are in place. But udev's stored
-  record says `ID_PART_TABLE_TYPE=PMBR`, most likely read while parted was still writing, and the
-  role's check read that record through lsblk.
-- **Change:** the filesystems role now reads the partition table type from the disk with
-  `blkid -p`, not from udev. Nothing else in the check changed.
+**Why:** the run after the CIS and filesystems fixes completed with no failures, but
+`changed=174`: the earlier runs stopped before the SIEM roles, so this was the first complete
+run. The next one must report `changed=0`.
 
 ```sh
-cd /srv/tuningfork && git pull
-cd ansible
-yamllint roles/filesystems roles/cis_safeguards && ansible-lint roles/filesystems roles/cis_safeguards
+cd /srv/tuningfork/ansible
 ansible-playbook -i inventories/lab playbooks/site.yml --limit sentinel.lab.local 2>&1 \
-  | tee /root/sentinel-run2.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
+  | tee /root/sentinel-run3.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
+grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 ```
 
-This run should report `changed=0`. Optionally, correct udev's stale record afterwards (read-only
-for the disk: udev only reads it again):
-
-```sh
-ansible -i inventories/lab sentinel.lab.local -b -m ansible.builtin.shell \
-  -a 'udevadm trigger --action=change /dev/sde && udevadm settle && lsblk -no NAME,PTTYPE /dev/sde'
-```
-
-**Paste back:** the recap, any `fatal` lines with their task names, and the `lsblk` line.
+**Paste back:** the recap, and the `TASK` lines from the second grep (the tasks that changed).
