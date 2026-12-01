@@ -67,3 +67,29 @@ grep -hE 'will be (updated|destroyed|created)|must be replaced|^Error|Plan:' /ro
 shows only creates, which is expected. `exit=1` is an error.
 
 **Paste back:** the `exit=` lines and the grep.
+
+---
+
+## 2026-11-30: new sentinel VM, CIS 6.2.2.2 "journald.conf.d does not exist"
+
+**Why:** RHEL9-CIS creates `/etc/systemd/journald.conf.d` only when 6.2.1.3 or 6.2.1.4 is on. Both
+are off on `siem_servers`, but 6.2.2.x writes into that folder. The CIS pre-checks
+(`roles/cis_safeguards`) now create it, 0750, the mode `linux_common` also uses. Other hosts are
+unaffected: the folder is already there with that mode.
+
+```sh
+cd /srv/tuningfork && git pull
+cd ansible
+yamllint roles/cis_safeguards && ansible-lint roles/cis_safeguards
+ansible-playbook -i inventories/lab playbooks/site.yml --limit sentinel.lab.local 2>&1 \
+  | tee /root/sentinel-run1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
+```
+
+If it completes, run it again: the recap should show `changed=0` (auditd's `-e 2` may need the
+reboot first; say so if it reports changes).
+
+```sh
+ansible-playbook -i inventories/lab playbooks/site.yml --limit sentinel.lab.local 2>&1 | tail -4
+```
+
+**Paste back:** both recaps, and any `fatal` lines with their task names.

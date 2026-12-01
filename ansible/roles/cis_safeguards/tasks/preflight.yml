@@ -14,6 +14,20 @@
 - name: Preflight | Gather service facts
   ansible.builtin.service_facts:
 
+# --- journald drop-in folder (CIS 6.2.2.x) ---
+# Not a lockout risk, but CIS can't run without it. RHEL9-CIS creates this folder only when
+# 6.2.1.3 or 6.2.1.4 is on, yet its 6.2.2.x controls write into it. Both are off on the SIEM
+# VM (6.2.1.3 is handed to linux_common, 6.2.1.4 keeps rsyslog for the log host), so a new
+# SIEM VM failed at 6.2.2.2. 0750 is the mode linux_common and CIS also give it.
+- name: Preflight | Create the journald drop-in folder
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  when: rhel9cis_syslog | default('rsyslog') == 'journald'
+
 - name: Preflight | Check whether the Ansible account is local
   ansible.builtin.command: getent -s files passwd {{ cis_safeguards_account }}
   register: cis_safeguards_account_local

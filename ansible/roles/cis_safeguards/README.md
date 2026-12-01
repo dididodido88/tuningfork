@@ -36,6 +36,7 @@ It reads `rhel9cis_*` settings, so it must run in the same play as `RHEL9-CIS`.
 | Area | Action |
 |---|---|
 | Connection account | Stops if Ansible connects as root (CIS sets `PermitRootLogin no`). |
+| journald drop-in folder | Creates `/etc/systemd/journald.conf.d` (0750) when `rhel9cis_syslog` is `journald`. RHEL9-CIS creates it only when 6.2.1.3 or 6.2.1.4 is on, but its 6.2.2.x controls write into it; both are off on the SIEM VM. Not a lockout check, just a gap in the vendored role. |
 | SSH access groups | Creates `cis_safeguards_ssh_group`, adds the Ansible account to it, and stops if the account is in none of `cis_safeguards_ssh_allow_groups`. |
 | Other local users | Stops if a local interactive user (UID 1000 or higher, with a login shell) is in none of the allowed groups, unless listed in `cis_safeguards_ssh_user_exceptions`. |
 | `AllowUsers` | Removes any `AllowUsers` line from `/etc/ssh/sshd_config`. Access is controlled by `AllowGroups` only. |
