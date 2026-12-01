@@ -1,6 +1,10 @@
 ---
 # One AD group (harbor_member) in one project (harbor_project). Included from project.yml,
 # which also defines harbor_group_dn and harbor_existing_member.
+# Retried: on a new registry the first search, about 30 seconds after Harbor started, once hit
+# Harbor's 5-second LDAP timeout ("context deadline exceeded", HTTP 500) although the bind test had
+# just passed, DNS answered in milliseconds and both DCs' LDAPS certificates verified. A rerun
+# passed.
 - name: Harbor | Find AD group {{ harbor_member.group }}
   ansible.builtin.uri:
     url: "{{ harbor_api }}/ldap/groups/search?groupname={{ harbor_member.group | urlencode }}"
@@ -8,6 +12,9 @@
     url_password: "{{ harbor_admin_password }}"
     force_basic_auth: true
   register: harbor_ldap_group
+  until: harbor_ldap_group.status | default(0) == 200
+  retries: 3
+  delay: 10
 
 - name: Harbor | Stop if the AD group doesn't exist
   ansible.builtin.assert:

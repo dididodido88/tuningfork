@@ -87,58 +87,24 @@ grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 
 ---
 
-## 2026-12-01: Harbor's AD group search timed out on the new registry
+## 2026-12-01: finish the registry, run until `changed=0`
 
-**Found so far:** Harbor's core log has the cause of the 500:
-`LDAP Result Code 200 "Network Error": context deadline exceeded`. That is a timeout: the API call
-took 5 seconds, Harbor's default LDAP timeout. Both DCs (`192.168.70.101`, `.102`) answer LDAPS
-with certificates that verify, and the bind test passed seconds before. So the question is whether
-the timeout repeats, and where the time goes. One common cause is slow DNS inside the Harbor
-containers: Harbor (a Go program) looks up `lab.local` through Docker's DNS, which forwards to
-the host's name servers. If one of them doesn't answer, or AAAA queries go unanswered, the lookup
-alone can use the 5 seconds. Steps 1 and 2 change nothing. Step 3 reruns the Harbor play, whose
-tasks are idempotent.
-
-### 1. On the registry, as root: DNS timing on the host and inside harbor-core
-
-Log in to `registry.lab.local`, `sudo -i`, then:
+**Why:** the Harbor play passed on a rerun, so the 5-second LDAP timeout on the first AD group
+search was a one-off. DNS and LDAPS were both fine. The group search is now retried (3 times, 10
+seconds apart) in case it happens again. What's left is the whole `site.yml` on the registry: the
+first run may still change a few things, and the second must report `changed=0`.
 
 ```sh
-sed -n '80,95p' /var/log/harbor/core.log
-cat /etc/resolv.conf
-for i in 1 2 3; do s=$(date +%s%N); getent ahosts lab.local >/dev/null; echo "host rc=$? $(( ($(date +%s%N) - s) / 1000000 )) ms"; done
-docker exec harbor-core cat /etc/resolv.conf
-docker exec harbor-core sh -c 'command -v getent nslookup; for i in 1 2 3; do s=$(date +%s%N); getent ahosts lab.local >/dev/null; echo "core rc=$? $(( ($(date +%s%N) - s) / 1000000 )) ms"; done'
+cd /srv/tuningfork && git pull
+cd ansible
+yamllint roles/harbor && ansible-lint roles/harbor
+ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 \
+  | tee /root/registry-run1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
+ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 \
+  | tee /root/registry-run2.log | tail -4
 ```
 
-### 2. A and AAAA lookups timed separately (on the registry, as root)
+If the second run reports `changed` above 0, also run
+`grep -B3 '^changed:' /root/registry-run2.log | grep TASK`.
 
-```sh
-python3 - <<'PY'
-import socket, time
-for fam, name in ((socket.AF_INET, "A"), (socket.AF_INET6, "AAAA")):
-    t = time.time()
-    try:
-        r = sorted({a[4][0] for a in socket.getaddrinfo("lab.local", 636, fam, socket.SOCK_STREAM)})
-    except Exception as e:
-        r = repr(e)
-    print(name, round((time.time() - t) * 1000), "ms", r)
-PY
-command -v dig nslookup
-```
-
-If the last command shows `dig`, also run `dig +tries=1 +time=3 @<ns> lab.local AAAA` for each
-`nameserver` in `/etc/resolv.conf`, and paste the `status` and `Query time` lines.
-
-### 3. Rerun the Harbor play on maestro, with task timings
-
-```sh
-cd /srv/tuningfork/ansible
-ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks \
-  ansible-playbook -i inventories/lab playbooks/harbor.yml --limit registry.lab.local 2>&1 \
-  | tee /root/harbor-rerun.log | grep -E 'bind to AD|Find AD group|^fatal|PLAY RECAP' -A2
-```
-
-**Paste back:** the output of all three steps. If step 3 passes, the timeout was transient, and the
-registry run (site.yml, twice, the second with `changed=0`) follows. If it fails again, steps 1
-and 2 show where the 5 seconds go.
+**Paste back:** the lint output and both recaps (and the `TASK` lines, if any).
