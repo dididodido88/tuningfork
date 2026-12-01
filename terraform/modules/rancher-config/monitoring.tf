@@ -133,11 +133,17 @@ resource "rancher2_app_v2" "monitoring_dashboards" {
 # project, so it goes into the System project first (Rancher reads a namespace's project from this
 # annotation), then the viewer group gets View Monitoring in that project.
 
+# Read after the bootstrap: the default rancher2 provider takes its URL and token from
+# rancher2_bootstrap.admin. On an empty state both are unknown while planning, and without this
+# dependency the plan read the project with that unconfigured provider and hung ("Still
+# reading...") on a new Rancher.
 data "rancher2_project" "system" {
   count = var.monitoring_enabled ? 1 : 0
 
   cluster_id = "local"
   name       = "System"
+
+  depends_on = [rancher2_bootstrap.admin]
 }
 
 resource "kubernetes_annotations" "monitoring_namespace_project" {
