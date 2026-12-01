@@ -87,33 +87,58 @@ grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 
 ---
 
-## 2026-12-01: Harbor's AD group search returns 500 on the new registry
+## 2026-12-01: Harbor's AD group search timed out on the new registry
 
-**Why:** the `/etc/hosts` fix worked, and the registry run then reached Harbor's API set-up. The
-AD bind test (`/ldap/ping`) passed, so the bind account, its password and LDAPS to at least one DC
-work. The next call, the group search for `sg-all-users`, came back `500 internal server error`.
-Harbor's API hides the cause; it is in Harbor's core log. The group search uses the stored
-configuration, not the ping's request body, and `ldaps://lab.local:636` can reach any DC. So step 2
-checks LDAPS on each DC separately. Nothing here changes anything.
+**Found so far:** Harbor's core log has the cause of the 500:
+`LDAP Result Code 200 "Network Error": context deadline exceeded`. That is a timeout: the API call
+took 5 seconds, Harbor's default LDAP timeout. Both DCs (`192.168.70.101`, `.102`) answer LDAPS
+with certificates that verify, and the bind test passed seconds before. So the question is whether
+the timeout repeats, and where the time goes. One common cause is slow DNS inside the Harbor
+containers: Harbor (a Go program) looks up `lab.local` through Docker's DNS, which forwards to
+the host's name servers. If one of them doesn't answer, or AAAA queries go unanswered, the lookup
+alone can use the 5 seconds. Steps 1 and 2 change nothing. Step 3 reruns the Harbor play, whose
+tasks are idempotent.
 
-### 1. Harbor's own error for that request
+### 1. On the registry, as root: DNS timing on the host and inside harbor-core
+
+Log in to `registry.lab.local`, `sudo -i`, then:
+
+```sh
+sed -n '80,95p' /var/log/harbor/core.log
+cat /etc/resolv.conf
+for i in 1 2 3; do s=$(date +%s%N); getent ahosts lab.local >/dev/null; echo "host rc=$? $(( ($(date +%s%N) - s) / 1000000 )) ms"; done
+docker exec harbor-core cat /etc/resolv.conf
+docker exec harbor-core sh -c 'command -v getent nslookup; for i in 1 2 3; do s=$(date +%s%N); getent ahosts lab.local >/dev/null; echo "core rc=$? $(( ($(date +%s%N) - s) / 1000000 )) ms"; done'
+```
+
+### 2. A and AAAA lookups timed separately (on the registry, as root)
+
+```sh
+python3 - <<'PY'
+import socket, time
+for fam, name in ((socket.AF_INET, "A"), (socket.AF_INET6, "AAAA")):
+    t = time.time()
+    try:
+        r = sorted({a[4][0] for a in socket.getaddrinfo("lab.local", 636, fam, socket.SOCK_STREAM)})
+    except Exception as e:
+        r = repr(e)
+    print(name, round((time.time() - t) * 1000), "ms", r)
+PY
+command -v dig nslookup
+```
+
+If the last command shows `dig`, also run `dig +tries=1 +time=3 @<ns> lab.local AAAA` for each
+`nameserver` in `/etc/resolv.conf`, and paste the `status` and `Query time` lines.
+
+### 3. Rerun the Harbor play on maestro, with task timings
 
 ```sh
 cd /srv/tuningfork/ansible
-ansible -i inventories/lab registry.lab.local -b -m ansible.builtin.shell -a \
-  'ls -l /var/log/harbor/; grep -n 69c06b96-08e9-4b7b-8965-6fc7815d6c8e /var/log/harbor/core.log;
-   grep -inE "ldap" /var/log/harbor/core.log | tail -25'
+ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks \
+  ansible-playbook -i inventories/lab playbooks/harbor.yml --limit registry.lab.local 2>&1 \
+  | tee /root/harbor-rerun.log | grep -E 'bind to AD|Find AD group|^fatal|PLAY RECAP' -A2
 ```
 
-### 2. LDAPS on each DC, from the registry
-
-```sh
-ansible -i inventories/lab registry.lab.local -b -m ansible.builtin.shell -a \
-  'for ip in $(getent ahostsv4 lab.local | cut -d" " -f1 | sort -u); do echo "== $ip";
-     openssl s_client -connect $ip:636 -servername lab.local -verify_hostname lab.local \
-       -CAfile /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem </dev/null 2>&1 |
-       grep -E "subject=|issuer=|Verify return code|verify error"; done'
-```
-
-**Paste back:** both outputs. Then I fix the cause, and the registry run (site.yml, twice, the
-second with `changed=0`) follows in the next set.
+**Paste back:** the output of all three steps. If step 3 passes, the timeout was transient, and the
+registry run (site.yml, twice, the second with `changed=0`) follows. If it fails again, steps 1
+and 2 show where the 5 seconds go.
