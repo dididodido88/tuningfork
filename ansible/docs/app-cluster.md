@@ -1,7 +1,7 @@
 # Application cluster
 
 The application cluster runs the application workloads on RKE2, on 1 or 3 nodes behind the load
-balancer `lb-app`, at `command-pro.<domain>`. It comes in two modes, chosen with one setting per
+balancer `lb-app`, at `app.<domain>`. It comes in two modes, chosen with one setting per
 environment. The Rancher cluster ([rancher.md](rancher.md)) is built the same way and its guide
 covers the shared parts: downloads, images in Harbor, the firewall exception and upgrades.
 
@@ -16,15 +16,15 @@ covers the shared parts: downloads, images in Harbor, the firewall exception and
 Set in `inventories/<ENV>/group_vars/all/main.yml`:
 
 ```yaml
-app_cluster_hostname: "command-pro.{{ env_domain }}"
+app_cluster_hostname: "app.{{ env_domain }}"
 app_cluster_rancher_managed: false
 ```
 
 | | Standalone (`false`) | Managed by Rancher (`true`) |
 |---|---|---|
 | Who installs RKE2 | Ansible, from the mirror | Rancher, when the node runs Rancher's registration command |
-| How nodes join | Through `lb-app` on 9345 (`https://command-pro.<domain>:9345`) | Rancher drives the joins |
-| kubectl | Admin kubeconfig `~/.kube/<ENV>-app-cluster.yaml`, through `lb-app` on 6443 | Kubeconfig from Rancher: through the Rancher proxy, plus a direct context to `command-pro.<domain>:6443` (Authorized Cluster Endpoint) that works while Rancher is down |
+| How nodes join | Through `lb-app` on 9345 (`https://app.<domain>:9345`) | Rancher drives the joins |
+| kubectl | Admin kubeconfig `~/.kube/<ENV>-app-cluster.yaml`, through `lb-app` on 6443 | Kubeconfig from Rancher: through the Rancher proxy, plus a direct context to `app.<domain>:6443` (Authorized Cluster Endpoint) that works while Rancher is down |
 | Ports on `lb-app` | 80, 443, 6443, 9345 | 80, 443, 6443 |
 | Status | Built | Built: Ansible prepares the hosts and joins them through Rancher |
 
@@ -44,7 +44,7 @@ app_cluster_rancher_managed: false
 
 | What | Where |
 |---|---|
-| DNS A record `command-pro.<domain>` → the `lb-app` virtual IP (`keepalived_vip` in `terraform/live/<ENV>/lb-app`) | AD DNS. The plays stop if it is missing. |
+| DNS A record `app.<domain>` → the `lb-app` virtual IP (`keepalived_vip` in `terraform/live/<ENV>/lb-app`) | AD DNS. The plays stop if it is missing. |
 | RKE2 artifacts on the mirror and images in Harbor's `rancher` project | As for the Rancher cluster: [rancher.md](rancher.md), section 2. Usually the same RKE2 version. |
 | Version and checksums | `inventories/<ENV>/group_vars/rke2_app.yml` (`REPLACE`) |
 | Vault: `vault_rke2_app_token` (standalone) | A long random string: `openssl rand -hex 32` |
@@ -65,7 +65,7 @@ ansible-playbook -i inventories/lab playbooks/site.yml --limit 'lb_app:rke2_app'
 The RKE2 play works as for the Rancher cluster: one node at a time, and the first node creates
 the cluster. In addition it checks that `/scratch` is its own filesystem and labels it for
 containers. The admin kubeconfig lands at `~/.kube/<ENV>-app-cluster.yaml` and points at
-`https://command-pro.<domain>:6443`.
+`https://app.<domain>:6443`.
 
 ## 4. Check
 
@@ -110,10 +110,10 @@ Lab runs this way since 2026-11-26 (`app_cluster_rancher_managed: true`). The pl
 the hosts (firewall, IP forwarding, SELinux policy, disks), and `lb-app` drops 9345. Rancher
 installs RKE2 when a node runs the cluster's registration command.
 
-1. **The cluster in Rancher:** `terraform/k8s/<ENV>/rancher-config` defines `command-pro` as a
-   custom cluster: RKE2 version, Canal, Harbor and its robot login, `command-pro.<domain>` and the
+1. **The cluster in Rancher:** `terraform/k8s/<ENV>/rancher-config` defines `app` as a
+   custom cluster: RKE2 version, Canal, Harbor and its robot login, `app.<domain>` and the
    `lb-app` virtual IP as TLS names, and the Authorized Cluster Endpoint on
-   `command-pro.<domain>:6443` (`terraform/modules/rancher-config/README.md`, "Application
+   `app.<domain>:6443` (`terraform/modules/rancher-config/README.md`, "Application
    cluster").
 2. **Prepare the nodes:** `site.yml --limit 'lb_app:rke2_app'`, until it reports `changed=0`.
 3. **Join:** the same play joins each node that hasn't joined yet, one at a time
@@ -128,15 +128,15 @@ installs RKE2 when a node runs the cluster's registration command.
 
    ```sh
    ansible -i inventories/<ENV> node01.<domain> -b -m ansible.builtin.fetch \
-     -a "src=/var/lib/rancher/rke2/server/tls/server-ca.crt dest=<certificates_env_dir>/command-pro/rke2-server-ca.crt flat=true"
+     -a "src=/var/lib/rancher/rke2/server/tls/server-ca.crt dest=<certificates_env_dir>/app/rke2-server-ca.crt flat=true"
    ```
 
    lb-app passes 6443 through, so the direct kubeconfig context meets the API server's own
-   certificate, signed by that CA. The `command-pro` certificate becomes Traefik's default
+   certificate, signed by that CA. The `app` certificate becomes Traefik's default
    certificate on 443.
 5. **Run the play once more:** the CIS audit rules pick up the privileged programs RKE2 added, then
    it reports `changed=0`.
 6. **kubectl:** download the cluster's kubeconfig from Rancher (again after step 4). Its
-   `command-pro` context goes through Rancher; `command-pro-fqdn` goes straight to
-   `command-pro.<domain>:6443` through `lb-app` and keeps working while Rancher is down.
+   `app` context goes through Rancher; `app-fqdn` goes straight to
+   `app.<domain>:6443` through `lb-app` and keeps working while Rancher is down.
 

@@ -56,16 +56,16 @@ inputs = {
   # --- Monitoring: kube-prometheus-stack from the mirror, images from Harbor (mirror/<registry>/...) ---
   kube_prometheus_stack_chart_path = "/repo/helm/charts/kube-prometheus-stack/kube-prometheus-stack-93.9.0.tgz"
 
-  # --- Application cluster command-pro (custom, provisioned by Rancher; nodes joined 2026-11-26) ---
-  # lb-app's virtual IP (keepalived_vip in terraform/live/lab/lb-app), besides command-pro.lab.local.
+  # --- Application cluster `app` (custom, provisioned by Rancher) ---
+  # lb-app's virtual IP (keepalived_vip in terraform/live/lab/lb-app), besides app.lab.local.
   app_cluster_tls_sans = ["192.168.70.90"]
 
-  # command-pro's RKE2 server CA, copied from a node once it joined, for the direct kubeconfig
+  # The app cluster's RKE2 server CA, copied from a node once it joined, for the direct kubeconfig
   # context through lb-app (ansible/docs/app-cluster.md).
-  app_cluster_ace_ca_file = "/srv/security/certificates/files/lab.local/command-pro/rke2-server-ca.crt"
+  app_cluster_ace_ca_file = "/srv/security/certificates/files/lab.local/app/rke2-server-ca.crt"
 
-  # Traefik's default certificate on command-pro (443 behind lb-app): certificate_dir/command-pro/.
-  app_cluster_certificate_name = "command-pro"
+  # Traefik's default certificate on the app cluster (443 behind lb-app): certificate_dir/app/.
+  app_cluster_certificate_name = "app"
 
   # Defaults, shown for reference:
   #   rancher_hostname     = "rancher.lab.local"
@@ -75,7 +75,7 @@ inputs = {
   #   monitoring_enabled                  = true
   #   monitoring_dashboards_chart_version = "110.0.1+up0.1.4"
   #   monitoring_image_project            = "mirror"
-  #   app_cluster_name                    = "command-pro"
+  #   app_cluster_name                    = "app"
   #   app_cluster_kubernetes_version      = "v1.36.5+rke2r1"
-  #   app_cluster_hostname                = "command-pro.lab.local"
+  #   app_cluster_hostname                = "app.lab.local"
 }

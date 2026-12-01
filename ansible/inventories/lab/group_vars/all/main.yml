@@ -48,12 +48,12 @@ rancher_hostname: "rancher.{{ env_domain }}"
 # Application cluster (docs/app-cluster.md). One name for its Kubernetes API (6443) and, when
 # standalone, RKE2 registration (9345); applications use the same virtual IP for 80/443. DNS A
 # record to the virtual IP of lb-app (keepalived_vip in terraform/live/<ENV>/lb-app).
-app_cluster_hostname: "command-pro.{{ env_domain }}"
+app_cluster_hostname: "app.{{ env_domain }}"
 # false: standalone RKE2, installed by Ansible (playbooks/rke2_app.yml), reached with its admin
 #        kubeconfig; lb-app carries 80, 443, 6443 and 9345.
 # true:  managed by Rancher Server, which installs RKE2 on the nodes and handles node joins;
 #        lb-app carries 80, 443 and 6443 (Authorized Cluster Endpoint). playbooks/rke2_app.yml
 #        prepares the hosts and joins them with the registration token it reads from Rancher.
 # lab: managed by Rancher (decided by the user, 2026-11-25). The cluster is defined in Rancher as
-# command-pro (terraform/k8s/lab/rancher-config); the app nodes were rebuilt without RKE2.
+# `app` (terraform/k8s/lab/rancher-config); the app nodes were rebuilt without RKE2.
 app_cluster_rancher_managed: true

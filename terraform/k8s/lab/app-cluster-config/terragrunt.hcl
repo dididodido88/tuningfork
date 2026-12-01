@@ -1,4 +1,4 @@
-# lab: post-install configuration of the application cluster command-pro (step 6 of an environment
+# lab: post-install configuration of the application cluster `app` (step 6 of an environment
 # build, README.md): csi-driver-nfs with its storage classes on the NAS, cert-manager with its
 # issuer, trust-manager with its bundle, and monitoring. Applied by hand, after the app nodes
 # joined: the Ansible play rke2_app.yml writes the kubeconfig this unit uses

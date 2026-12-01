@@ -88,7 +88,7 @@ rke2_ready_timeout: 600
 # Rancher when terraform/k8s/<ENV>/rancher-config defines the cluster, and expires after 30 days, so
 # no copy is kept. If the Rancher kubeconfig, the cluster or the token isn't there yet (Rancher not
 # built yet), the node is only prepared and the join waits for a later run.
-# Name of the cluster in Rancher (fleet-default/<name>), e.g. command-pro.
+# Name of the cluster in Rancher (fleet-default/<name>), e.g. app.
 rke2_rancher_cluster: ""
 # The Rancher cluster's admin kubeconfig on the control node, written by playbooks/rke2_rancher.yml.
 rke2_rancher_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/{{ env_name | default('env') }}-rancher-cluster.yaml"

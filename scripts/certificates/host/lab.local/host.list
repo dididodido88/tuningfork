@@ -35,8 +35,8 @@ rancher|rancher.lab.local|DNS:rancher,DNS:rancher.lab.local,IP:192.168.70.80|ser
 rancher01|rancher01.lab.local|DNS:rancher01.lab.local,DNS:rancher01,IP:192.168.70.81|serverAuth
 rancher02|rancher02.lab.local|DNS:rancher02.lab.local,DNS:rancher02,IP:192.168.70.82|serverAuth
 rancher03|rancher03.lab.local|DNS:rancher03.lab.local,DNS:rancher03,IP:192.168.70.83|serverAuth
-lb-app|lb-app.lab.local|DNS:lb-app.lab.local,DNS:lb-app,DNS:command-pro,DNS:command-pro.lab.local,IP:192.168.70.78,IP:192.168.70.90|serverAuth
-command-pro|command-pro.lab.local|DNS:command-pro,DNS:command-pro.lab.local,IP:192.168.70.90|serverAuth
+lb-app|lb-app.lab.local|DNS:lb-app.lab.local,DNS:lb-app,DNS:app,DNS:app.lab.local,IP:192.168.70.78,IP:192.168.70.90|serverAuth
+app|app.lab.local|DNS:app,DNS:app.lab.local,IP:192.168.70.90|serverAuth
 node01|node01.lab.local|DNS:node01.lab.local,DNS:node01,IP:192.168.70.91|serverAuth
 node02|node02.lab.local|DNS:node02.lab.local,DNS:node02,IP:192.168.70.92|serverAuth
 node03|node03.lab.local|DNS:node03.lab.local,DNS:node03,IP:192.168.70.93|serverAuth

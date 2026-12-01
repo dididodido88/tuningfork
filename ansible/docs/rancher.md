@@ -150,7 +150,7 @@ What the configuration unit does (`terraform/modules/rancher-config`):
 - Installs monitoring: the upstream kube-prometheus-stack from the mirror, then Rancher's
   `rancher-monitoring-dashboards` chart, which puts the dashboards in Rancher's UI. No metrics
   are kept across pod restarts.
-- Defines the application cluster `command-pro` in Rancher, as a custom cluster Rancher
+- Defines the application cluster `app` in Rancher, as a custom cluster Rancher
   provisions. No nodes join yet; registering the app nodes is a later phase.
 
 Which password is used for what, and when, and what to do when one changes: "Passwords" in

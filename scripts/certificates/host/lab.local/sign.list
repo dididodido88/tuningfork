@@ -23,7 +23,7 @@ mgmt|server_cert
 lb-rancher|server_cert
 rancher|server_cert
 lb-app|server_cert
-command-pro|server_cert
+app|server_cert
 rancher01|server_cert
 rancher02|server_cert
 rancher03|server_cert

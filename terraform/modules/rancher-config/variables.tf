@@ -181,7 +181,7 @@ variable "kube_prometheus_stack_extra_values" {
   default     = {}
 }
 
-# --- Downstream cluster command-pro (custom, provisioned by Rancher) -----------------------
+# --- Downstream cluster `app` (custom, provisioned by Rancher) -----------------------------
 
 variable "app_cluster_enabled" {
   description = "Define the application cluster in Rancher. No nodes join until each runs the registration command (a later phase)."
@@ -192,7 +192,7 @@ variable "app_cluster_enabled" {
 variable "app_cluster_name" {
   description = "Name of the application cluster in Rancher."
   type        = string
-  default     = "command-pro"
+  default     = "app"
 }
 
 variable "app_cluster_kubernetes_version" {
@@ -202,7 +202,7 @@ variable "app_cluster_kubernetes_version" {
 }
 
 variable "app_cluster_hostname" {
-  description = "Name of the cluster's API on lb-app's virtual IP (DNS A record). Used for the TLS names and the Authorized Cluster Endpoint. Default: command-pro.<dns_domain>."
+  description = "Name of the cluster's API on lb-app's virtual IP (DNS A record). Used for the TLS names and the Authorized Cluster Endpoint. Default: app.<dns_domain>."
   type        = string
   default     = null
 }
@@ -257,12 +257,12 @@ variable "app_cluster_ace_ca_file" {
 
   validation {
     condition     = var.app_cluster_ace_ca_file == null || fileexists(pathexpand(coalesce(var.app_cluster_ace_ca_file, "/nonexistent")))
-    error_message = "app_cluster_ace_ca_file doesn't point at a file. Copy server-ca.crt from a command-pro node first."
+    error_message = "app_cluster_ace_ca_file doesn't point at a file. Copy server-ca.crt from an app node first."
   }
 }
 
 variable "app_cluster_certificate_name" {
-  description = "Folder and file prefix in certificate_dir of the certificate for app_cluster_hostname (command-pro/command-pro.{fullchain.crt,key}). It becomes the default certificate of RKE2's Traefik on the application cluster, the one served on 443 behind lb-app. The secret goes onto the running cluster, so set it once the first node has joined; null leaves Traefik's own default."
+  description = "Folder and file prefix in certificate_dir of the certificate for app_cluster_hostname (app/app.{fullchain.crt,key}). It becomes the default certificate of RKE2's Traefik on the application cluster, the one served on 443 behind lb-app. The secret goes onto the running cluster, so set it once the first node has joined; null leaves Traefik's own default."
   type        = string
   default     = null
 }

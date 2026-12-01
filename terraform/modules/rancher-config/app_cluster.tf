@@ -1,4 +1,4 @@
-# The application cluster, command-pro, defined in Rancher as a custom cluster: Rancher installs
+# The application cluster, `app`, defined in Rancher as a custom cluster: Rancher installs
 # and manages RKE2 on each node once the node runs the cluster's registration command. Defining it
 # joins no node; the app nodes are reinstalled without the standalone RKE2 and registered in a later
 # phase (ansible/docs/app-cluster.md, section 6). Its settings follow the standalone cluster built

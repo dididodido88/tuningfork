@@ -1,6 +1,6 @@
 # Module `app-cluster-config`
 
-Post-install configuration of the application cluster (`command-pro`), step 6 of an environment
+Post-install configuration of the application cluster (`app`), step 6 of an environment
 build ([README.md](../../../README.md), "Building a new environment, in order"). It is called by
 `terraform/k8s/<ENV>/app-cluster-config`, applied by hand once the app nodes have joined.
 
@@ -37,7 +37,7 @@ stay in the two units' local state, which must be as protected as the vault.
 Each part is left out while its chart path is null; the issuer also while `issuer_ca_name` is
 null.
 
-**Not here:** Traefik's default certificate (the `command-pro` certificate) is set with the
+**Not here:** Traefik's default certificate (the `app` certificate) is set with the
 cluster's definition in `terraform/k8s/<ENV>/rancher-config`, because Rancher passes it to RKE2's
 Traefik chart.
 
