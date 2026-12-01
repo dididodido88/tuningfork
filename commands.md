@@ -87,46 +87,33 @@ grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 
 ---
 
-## 2026-12-01: registry resolves its own name to 127.0.0.1
+## 2026-12-01: Harbor's AD group search returns 500 on the new registry
 
-**Why:** Harbor's pre-check found that `registry.lab.local` resolves to `127.0.0.1` on the
-registry itself. Proxmox's cloud-init data turns on `manage_etc_hosts`, and cloud-init's Red Hat
-template puts the host's own names on the `127.0.0.1` and `::1` lines of `/etc/hosts`. Every new
-VM has this (db and pss too, where nothing checks for it). `linux_common` now has a `hosts` step.
-It takes the host's own names off the loopback lines and maps them to the host's address. Other
-lines aren't touched, and Proxmox VE hosts are skipped.
+**Why:** the `/etc/hosts` fix worked, and the registry run then reached Harbor's API set-up. The
+AD bind test (`/ldap/ping`) passed, so the bind account, its password and LDAPS to at least one DC
+work. The next call, the group search for `sg-all-users`, came back `500 internal server error`.
+Harbor's API hides the cause; it is in Harbor's core log. The group search uses the stored
+configuration, not the ping's request body, and `ldaps://lab.local:636` can reach any DC. So step 2
+checks LDAPS on each DC separately. Nothing here changes anything.
 
-### 1. Lint, and the loopback lines before the change
-
-```sh
-cd /srv/tuningfork && git pull
-cd ansible
-yamllint roles/linux_common roles/harbor && ansible-lint roles/linux_common roles/harbor
-ansible -i inventories/lab rocky9 -b -m ansible.builtin.shell -a 'grep -nE "^(127[.]|::1)" /etc/hosts'
-```
-
-### 2. Preview, then apply, on every Rocky host
+### 1. Harbor's own error for that request
 
 ```sh
-ansible-playbook -i inventories/lab playbooks/linux_common.yml --tags hosts --check --diff 2>&1 \
-  | tee /root/hosts-check.log | grep -E '^[-+][^-+]|PLAY RECAP' -A12
-ansible-playbook -i inventories/lab playbooks/linux_common.yml --tags hosts 2>&1 | tail -20
-ansible -i inventories/lab rocky9 -b -m ansible.builtin.shell \
-  -a 'getent ahostsv4 $(hostname -s) | head -1; grep -nE "^(127[.]|::1)" /etc/hosts'
+cd /srv/tuningfork/ansible
+ansible -i inventories/lab registry.lab.local -b -m ansible.builtin.shell -a \
+  'ls -l /var/log/harbor/; grep -n 69c06b96-08e9-4b7b-8965-6fc7815d6c8e /var/log/harbor/core.log;
+   grep -inE "ldap" /var/log/harbor/core.log | tail -25'
 ```
 
-Each host should resolve its short name to its own `192.168.70.x` address. Its names should be
-gone from the `127.0.0.1` and `::1` lines, and the `localhost` lines should be kept.
-
-### 3. Finish the registry, then run it again
+### 2. LDAPS on each DC, from the registry
 
 ```sh
-ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 \
-  | tee /root/registry-run1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
-ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 | tail -4
+ansible -i inventories/lab registry.lab.local -b -m ansible.builtin.shell -a \
+  'for ip in $(getent ahostsv4 lab.local | cut -d" " -f1 | sort -u); do echo "== $ip";
+     openssl s_client -connect $ip:636 -servername lab.local -verify_hostname lab.local \
+       -CAfile /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem </dev/null 2>&1 |
+       grep -E "subject=|issuer=|Verify return code|verify error"; done'
 ```
 
-The second run must report `changed=0`.
-
-**Paste back:** the lint output, the loopback lines from step 1, the diff and the two outputs from
-step 2, and both recaps from step 3.
+**Paste back:** both outputs. Then I fix the cause, and the registry run (site.yml, twice, the
+second with `changed=0`) follows in the next set.
