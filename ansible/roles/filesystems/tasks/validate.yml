@@ -84,8 +84,12 @@
     d=$(readlink -e "{{ item.disk }}") || { echo "missing"; exit 3; }
     # -O (--output); lower-case -o is --offset and makes wipefs fail, leaving sigs empty.
     sigs=$(wipefs -n --noheadings -O TYPE "$d" | tr '\n' ' ')
-    printf '{"real": "%s", "sigs": "%s", "lsblk": %s}\n' "$d" "$sigs" \
-      "$(lsblk -J -b -p -o NAME,TYPE,SIZE,PTTYPE,FSTYPE,MOUNTPOINT,PARTLABEL "$d")"
+    # Partition table type from the disk itself, not lsblk's PTTYPE, which is udev's stored copy:
+    # udev can read a disk while parted is still writing it and keep PMBR for a complete GPT.
+    # blkid -p exits 2 on a disk with no table; empty means none.
+    pt=$(blkid -p -o value -s PTTYPE "$d") || pt=""
+    printf '{"real": "%s", "sigs": "%s", "pttype": "%s", "lsblk": %s}\n' "$d" "$sigs" "$pt" \
+      "$(lsblk -J -b -p -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,PARTLABEL "$d")"
   register: filesystems_disk_info
   changed_when: false
   check_mode: false
@@ -125,9 +129,9 @@
     dev: "{{ info.lsblk.blockdevices[0] }}"
     children: "{{ dev.children | default([]) }}"
     blank: >-
-      {{ dev.pttype is none and dev.fstype is none and children | length == 0 and info.sigs | trim == '' }}
+      {{ info.pttype == '' and dev.fstype is none and children | length == 0 and info.sigs | trim == '' }}
     ours: >-
-      {{ dev.pttype == 'gpt' and children | length == 1
+      {{ info.pttype == 'gpt' and children | length == 1
          and children[0].fstype in [none, vol.fstype]
          and children[0].mountpoint in [none, vol.mount, vol.tmp]
          and (not (filesystems_check_partition_name | bool)
@@ -136,7 +140,7 @@
     that: blank | bool or ours | bool
     fail_msg: >-
       {{ vol.mount }}: {{ vol.disk }} ({{ info.real }}) is neither blank nor the disk this role set up
-      for {{ vol.mount }}, so it won't be touched. Found: partition table '{{ dev.pttype }}',
+      for {{ vol.mount }}, so it won't be touched. Found: partition table '{{ info.pttype }}',
       {{ children | length }} partition(s){% if children | length > 0 %}, the first one named
       '{{ children[0].partlabel | default('', true) }}' (expected '{{ vol.partname }}') with filesystem
       '{{ children[0].fstype }}' (expected '{{ vol.fstype }}'), mounted on

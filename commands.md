@@ -70,57 +70,33 @@ shows only creates, which is expected. `exit=1` is an error.
 
 ---
 
-## 2026-11-30: new sentinel VM, CIS 6.2.2.2 "journald.conf.d does not exist"
+## 2026-12-01: sentinel, second run after the CIS and filesystems fixes
 
-**Why:** RHEL9-CIS creates `/etc/systemd/journald.conf.d` only when 6.2.1.3 or 6.2.1.4 is on. Both
-are off on `siem_servers`, but 6.2.2.x writes into that folder. The CIS pre-checks
-(`roles/cis_safeguards`) now create it, 0750, the mode `linux_common` also uses. Other hosts are
-unaffected: the folder is already there with that mode.
+**Why:**
+
+- **CIS 6.2.2.2:** the CIS pre-checks now create `/etc/systemd/journald.conf.d`, which fixed the
+  first run.
+- **`/var/ossec` disk:** the second run then refused `/dev/sde`. The disk itself is a sound GPT:
+  `blkid -p`, `fdisk` and `parted` all say `gpt`, and both headers are in place. But udev's stored
+  record says `ID_PART_TABLE_TYPE=PMBR`, most likely read while parted was still writing, and the
+  role's check read that record through lsblk.
+- **Change:** the filesystems role now reads the partition table type from the disk with
+  `blkid -p`, not from udev. Nothing else in the check changed.
 
 ```sh
 cd /srv/tuningfork && git pull
 cd ansible
-yamllint roles/cis_safeguards && ansible-lint roles/cis_safeguards
+yamllint roles/filesystems roles/cis_safeguards && ansible-lint roles/filesystems roles/cis_safeguards
 ansible-playbook -i inventories/lab playbooks/site.yml --limit sentinel.lab.local 2>&1 \
-  | tee /root/sentinel-run1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
+  | tee /root/sentinel-run2.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
 ```
 
-If it completes, run it again: the recap should show `changed=0` (auditd's `-e 2` may need the
-reboot first; say so if it reports changes).
+This run should report `changed=0`. Optionally, correct udev's stale record afterwards (read-only
+for the disk: udev only reads it again):
 
 ```sh
-ansible-playbook -i inventories/lab playbooks/site.yml --limit sentinel.lab.local 2>&1 | tail -4
+ansible -i inventories/lab sentinel.lab.local -b -m ansible.builtin.shell \
+  -a 'udevadm trigger --action=change /dev/sde && udevadm settle && lsblk -no NAME,PTTYPE /dev/sde'
 ```
 
-**Paste back:** both recaps, and any `fatal` lines with their task names.
-
----
-
-## 2026-12-01: sentinel /var/ossec disk reported as `PMBR`, not `gpt`
-
-**Why:** the filesystems check refused `/dev/sde` (`/var/ossec`) only because lsblk gave its
-partition table as `PMBR` instead of `gpt`. The partition name, filesystem and mount point all
-match, so it is this role's disk and nothing is touched. `wipefs` (which forces GPT probing) still
-finds both GPT headers, so normal probing found the protective MBR but didn't accept the GPT behind
-it. These read-only checks compare it with a disk that passed (`/dev/sdb`), to find out why before
-I change the check.
-
-```sh
-cd /srv/tuningfork/ansible
-ansible -i inventories/lab sentinel.lab.local -b -m ansible.builtin.shell -a '
-for d in /dev/sde /dev/sdb; do
-  echo "===== $d"
-  blkid -p -o export "$d"; echo "blkid rc=$?"
-  wipefs -n "$d"
-  fdisk -l "$d" 2>&1 | grep -viE "^$|^Units|^Sector size|^I/O size"
-  parted -s "$d" unit s print 2>&1
-  udevadm info -q property -n "$d" | grep -E "ID_PART_TABLE|ID_FS_TYPE"
-  echo "MBR partition entries:"; dd if="$d" bs=1 skip=446 count=66 2>/dev/null | od -A d -t x1
-done
-uptime; last -x reboot | head -3'
-```
-
-**Paste back:** the whole output, and answer two questions:
-
-- Did the run before this one complete (its recap), or is this the first run after the pull?
-- Was `sentinel` rebooted between the two runs?
+**Paste back:** the recap, any `fatal` lines with their task names, and the `lsblk` line.
