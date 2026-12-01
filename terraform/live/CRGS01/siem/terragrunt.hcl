@@ -18,12 +18,20 @@ include "os" {
 
 locals {
   role = read_terragrunt_config("${dirname(find_in_parent_folders("root.hcl"))}/_envcommon/roles/siem.hcl").locals.profile
+
+  # Placement: the Proxmox node this VM runs on and the storage volume for its disks. Prefilled
+  # with the environment's values from env.hcl; change them to put the VM on another host.
+  # Changing node_name on an existing VM migrates it there (terraform/README.md, "Placement").
+  node_name    = "pve01"
+  datastore_id = "local-lvm"
 }
 
 inputs = {
   vms = {
     "crgs01-siem01" = merge(local.role, {
-      ipv4_cidr = "198.51.100.14/24"
+      ipv4_cidr    = "198.51.100.14/24"
+      node_name    = local.node_name
+      datastore_id = local.datastore_id
 
       # Production sizes (ansible/docs/siem.md), replacing the lab sizes of the role profile.
       # Same disks in the same order as the profile; keep it that way.

@@ -27,11 +27,15 @@ locals {
   # Nodes are named <name_prefix>01, 02, 03.
   name_prefix = "crgs02-rancher"
 
-  # One address per node, in node order. With server_count = 1 only the first is used.
-  server_ipv4_cidrs = [
-    "203.0.113.41/24",
-    "203.0.113.42/24",
-    "203.0.113.43/24",
+  # One entry per node, in node order: its address, the Proxmox node it runs on and the storage
+  # volume for its disks. With server_count = 1 only the first entry is used. Prefilled with the
+  # environment's node and storage (env.hcl). Give each node its own Proxmox host, so that losing
+  # one host still leaves two of the three etcd members. Changing node_name on an existing node
+  # migrates it there (terraform/README.md, "Placement").
+  servers = [
+    { ipv4_cidr = "203.0.113.41/24", node_name = "pve02", datastore_id = "local-lvm" },
+    { ipv4_cidr = "203.0.113.42/24", node_name = "pve02", datastore_id = "local-lvm" },
+    { ipv4_cidr = "203.0.113.43/24", node_name = "pve02", datastore_id = "local-lvm" },
   ]
 }
 
@@ -41,7 +45,9 @@ inputs = {
   vms = {
     for i in range(local.server_count) :
     format("%s%02d", local.name_prefix, i + 1) => merge(local.role, {
-      ipv4_cidr = local.server_ipv4_cidrs[i]
+      ipv4_cidr    = local.servers[i].ipv4_cidr
+      node_name    = local.servers[i].node_name
+      datastore_id = local.servers[i].datastore_id
     })
   }
 }

@@ -10,8 +10,10 @@ locals {
   # true only while the API certificate isn't trusted by the machine running Terraform.
   proxmox_insecure = false
 
-  # Where the VMs go. A VM can override node_name and datastore_id in its unit, and a single
-  # data disk can go to another storage volume (data_disks[*].datastore_id) when this one fills.
+  # Default Proxmox node and storage volume. Every unit under live/<ENV>/ sets its own node_name
+  # and datastore_id, prefilled with these values (terraform/README.md, "Placement"); these only
+  # apply to a VM that sets neither. A single data disk can go to another storage volume
+  # (data_disks[*].datastore_id) when this one fills.
   node_name    = "pve01"
   datastore_id = "local-lvm"
 

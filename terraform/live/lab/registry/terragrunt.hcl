@@ -16,12 +16,20 @@ include "os" {
 
 locals {
   role = read_terragrunt_config("${dirname(find_in_parent_folders("root.hcl"))}/_envcommon/roles/registry.hcl").locals.profile
+
+  # Placement: the Proxmox node this VM runs on and the storage volume for its disks. Prefilled
+  # with the environment's values from env.hcl; change them to put the VM on another host.
+  # Changing node_name on an existing VM migrates it there (terraform/README.md, "Placement").
+  node_name    = "pve4" # REPLACE
+  datastore_id = "uxt-san-vol1"
 }
 
 inputs = {
   vms = {
     "registry" = merge(local.role, {
-      ipv4_cidr = "192.168.70.71/24"
+      ipv4_cidr    = "192.168.70.71/24"
+      node_name    = local.node_name
+      datastore_id = local.datastore_id
     })
   }
 }

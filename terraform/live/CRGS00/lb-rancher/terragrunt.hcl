@@ -18,12 +18,20 @@ include "os" {
 
 locals {
   role = read_terragrunt_config("${dirname(find_in_parent_folders("root.hcl"))}/_envcommon/roles/loadbalancer.hcl").locals.profile
+
+  # Placement: the Proxmox node this VM runs on and the storage volume for its disks. Prefilled
+  # with the environment's values from env.hcl; change them to put the VM on another host.
+  # Changing node_name on an existing VM migrates it there (terraform/README.md, "Placement").
+  node_name    = "pve00"
+  datastore_id = "local-lvm"
 }
 
 inputs = {
   vms = {
     "crgs00-lb-rancher01" = merge(local.role, {
       ipv4_cidr      = "192.0.2.17/24"
+      node_name      = local.node_name
+      datastore_id   = local.datastore_id
       ansible_groups = concat(local.role.ansible_groups, ["lb_rancher"])
       # Virtual IP keepalived holds: the address clients and nodes use for the cluster. Reserve
       # it; no VM has it as its own address. It is passed to Ansible as a host variable.

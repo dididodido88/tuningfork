@@ -43,3 +43,27 @@ ansible-lint -i .ansible-lint-ignore 2>&1 | tail -3
 ```
 
 **Paste back:** all the output of steps 1 to 3.
+
+---
+
+## 2026-11-30: Terraform placement per unit (no change expected)
+
+**Why:** each unit under `terraform/live/<ENV>/` now sets its own `node_name` and `datastore_id`,
+prefilled with the values from `env.hcl`. The two cluster units have one `servers` entry per node
+(address, node, storage). The values equal the old defaults, so a plan of each unit already
+deployed must show **no changes**. Background: `terraform/README.md`, "Placement".
+
+Run on the machine that runs Terraform, with `PROXMOX_VE_API_TOKEN` exported:
+
+```sh
+cd /srv/tuningfork/terraform/live/lab
+for u in */; do u=${u%/}
+  (cd "$u" && terragrunt plan -detailed-exitcode -lock=false >"/root/plan-$u.log" 2>&1; echo "$u exit=$?")
+done
+grep -hE 'will be (updated|destroyed|created)|must be replaced|^Error|Plan:' /root/plan-*.log
+```
+
+`exit=0` means no changes. `exit=2` means changes: paste that unit's lines. A unit not deployed yet
+shows only creates, which is expected. `exit=1` is an error.
+
+**Paste back:** the `exit=` lines and the grep.

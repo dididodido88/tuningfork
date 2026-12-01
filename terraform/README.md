@@ -196,10 +196,10 @@ The two RKE2 units build one node or three. Set it in the unit:
 # live/<ENV>/rancher-cluster/terragrunt.hcl
 server_count = 3                  # 1 or 3; any other number fails the plan
 name_prefix  = "rancher"          # nodes are rancher01, rancher02, rancher03
-server_ipv4_cidrs = [             # one address per node, in order
-  "192.168.70.81/24",
-  "192.168.70.82/24",
-  "192.168.70.83/24",
+servers = [                       # one entry per node, in order (see "Placement")
+  { ipv4_cidr = "192.168.70.81/24", node_name = "pve4", datastore_id = "uxt-san-vol1" },
+  { ipv4_cidr = "192.168.70.82/24", node_name = "pve4", datastore_id = "uxt-san-vol1" },
+  { ipv4_cidr = "192.168.70.83/24", node_name = "pve4", datastore_id = "uxt-san-vol1" },
 ]
 ```
 
@@ -238,6 +238,48 @@ Each load balancer unit passes the keepalived virtual IP to Ansible as the host 
 `keepalived_vip`. Reserve that address: no VM has it as its own. If the Proxmox firewall's IP
 filter is on for the VM, allow the virtual IP there too, or the node drops its traffic.
 
+## Placement
+
+An environment can span several Proxmox hosts. Each unit says where its VMs run:
+
+- **Single-VM units** (nas, registry, database, the load balancers, and so on) set `node_name` and
+  `datastore_id` in their `locals`. They are prefilled with the environment's values from
+  `env.hcl`; change them to put that VM on another host or storage volume.
+- **Cluster units** (`rancher-cluster`, `app-cluster`) have one `servers` entry per node, each with
+  its own address, `node_name` and `datastore_id`.
+- **`env.hcl`**'s `node_name` and `datastore_id` remain the default for a VM that sets neither.
+
+Example: three Proxmox hosts, one Rancher node and one application node on each, so losing a host
+leaves two of the three etcd members in each cluster:
+
+```hcl
+# live/<ENV>/rancher-cluster/terragrunt.hcl
+servers = [
+  { ipv4_cidr = "192.168.70.81/24", node_name = "pve1", datastore_id = "local-lvm" },
+  { ipv4_cidr = "192.168.70.82/24", node_name = "pve2", datastore_id = "local-lvm" },
+  { ipv4_cidr = "192.168.70.83/24", node_name = "pve3", datastore_id = "local-lvm" },
+]
+
+# live/<ENV>/app-cluster/terragrunt.hcl
+servers = [
+  { ipv4_cidr = "192.168.70.91/24", node_name = "pve1", datastore_id = "local-lvm" },
+  { ipv4_cidr = "192.168.70.92/24", node_name = "pve2", datastore_id = "local-lvm" },
+  { ipv4_cidr = "192.168.70.93/24", node_name = "pve3", datastore_id = "local-lvm" },
+]
+```
+
+Things to know:
+
+- **Requirements:** the storage volume must exist on the node it is used with. The API token needs
+  its role on every node used (see "Requirements").
+- **Moving a VM:** changing `node_name` on an existing VM migrates it, with its disks (see
+  "Protection", `migrate`). Move a cluster's nodes one at a time, one apply each, so the cluster
+  keeps its quorum.
+- **Template:** every VM is cloned from the one template, wherever it lives (found by name, or
+  `rocky9_template_node_name`). A VM on another node is cloned across to it. This hasn't been tried
+  yet with the template on storage that only its own node can reach (such as `local-lvm`). Check
+  the first such apply.
+
 ## Overrides
 
 A unit merges the role profile with its own values, so any field can be changed for one VM in one
@@ -249,8 +291,8 @@ inputs = {
     "registry" = merge(local.role, {
       ipv4_cidr      = "192.168.70.71/24"   # required
       memory_mb      = 16384                # more memory than the role profile
-      node_name      = "pve-lab2"           # another Proxmox node (an existing VM is migrated there)
-      datastore_id   = "uxt-san-vol2"       # all of this VM's disks on another storage volume
+      node_name      = local.node_name      # Proxmox node and storage volume: set in locals (see "Placement")
+      datastore_id   = local.datastore_id
       network_bridge = "vmbr3"              # another bridge
       vlan_id        = 120                  # a VLAN tag
       ipv4_gateway   = "192.168.71.254"     # another gateway (network settings: new VMs only, see "After the first Ansible run")
@@ -503,7 +545,7 @@ local state has no locking between machines. Losing it means importing the VMs a
 | `Expected exactly one template named ...` | The template name in `env.hcl` is wrong, the VM isn't marked as a template, or two templates share the name. Set `rocky9_template_vm_id` to skip the lookup. |
 | `This unit defines N VM(s), but only [1,3] are allowed` | `server_count` in a cluster unit isn't 1 or 3. |
 | The apply waits, then fails on the bootstrap with an SSH timeout | The VM didn't get its address (cloud-init missing or not run), port 22 isn't reachable from this machine, or `bootstrap_private_key_file` doesn't match the key in the template. |
-| `Invalid index` on `server_ipv4_cidrs` | Fewer addresses than `server_count`. |
+| `Invalid index` on `servers` | Fewer `servers` entries than `server_count`. |
 | A destroy, or removing a VM or a disk, fails with a Proxmox error about protection | The VM is protected. Set `protection = false` for it in the unit, apply, then repeat. See "Protection". |
 | The plan wants to resize several data disks you didn't touch | The `data_disks` list was reordered, or a disk was removed from the middle. Restore the order. |
 | Ansible stops with `is neither blank nor the disk this role set up` | The disk in that slot isn't the one expected, or holds something else. See the filesystems role README, "When the play stops". |
