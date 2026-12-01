@@ -1,13 +1,14 @@
 # linux_common
 
-Settings every Linux host gets: time synchronisation, login banners, IPv6 on or off, journald
-retention, and a coloured bash prompt. Each area can be switched off on its own.
+Settings every Linux host gets: time synchronisation, the host's own entry in `/etc/hosts`, login
+banners, IPv6 on or off, journald retention, and a coloured bash prompt. Each area can be switched
+off on its own.
 
 | | |
 |---|---|
 | Playbook | `playbooks/linux_common.yml` (after CIS in `site.yml`) |
 | Hosts | `linux` |
-| Tags | `linux_common`, and one per area: `ntp`, `banner`, `ipv6`, `journald`, `prompt` |
+| Tags | `linux_common`, and one per area: `ntp`, `hosts`, `banner`, `ipv6`, `journald`, `prompt` |
 | Set variables in | `inventories/<ENV>/group_vars/linux.yml` |
 
 ## What it does
@@ -15,6 +16,7 @@ retention, and a coloured bash prompt. Each area can be switched off on its own.
 | Area | Switch | Result |
 |---|---|---|
 | NTP | `linux_common_ntp_enabled` | Installs chrony, writes `/etc/chrony.conf` with the environment's servers, starts `chronyd`. |
+| /etc/hosts | `linux_common_hosts_enabled` | Puts the host's full and short name on its own address, and takes them off the `127.0.0.1` and `::1` lines, where cloud-init leaves them (so the host resolved its own name to loopback). Other lines stay as they are. Not on Proxmox VE hosts. |
 | Banner | `linux_common_banner_enabled` | Writes `/etc/motd`, `/etc/issue` and `/etc/issue.net`. |
 | IPv6 | `linux_common_ipv6_manage` | Sets the `disable_ipv6` sysctls in `/etc/sysctl.d/70-tuningfork-ipv6.conf`. Stops instead if IPv6 would be disabled on a host that is managed over IPv6. |
 | journald | `linux_common_journald_enabled` | Creates `/var/log/journal` and writes a drop-in with storage, retention and size limits. |
@@ -58,6 +60,14 @@ Banner:
 | `linux_common_banner_enabled` | `true` | Manage the banner files. |
 | `linux_common_banner_text` | `Authorized users only. All activity may be monitored and reported.` | Text of `/etc/issue` and `/etc/issue.net`. Keep OS details (`\m \r \s \v`) out: CIS checks for them. The inventories set it from `env_banner_text`. |
 | `linux_common_banner_motd_text` | same as `linux_common_banner_text` | Text of `/etc/motd`. |
+
+/etc/hosts:
+
+| Variable | Default | Description |
+|---|---|---|
+| `linux_common_hosts_enabled` | `true` | Manage the host's own entry in `/etc/hosts`. |
+| `linux_common_hosts_fqdn` | the inventory name | The host's full name. Its first label is the short name. |
+| `linux_common_hosts_address` | address of the default route | The host's IPv4 address. |
 
 IPv6:
 

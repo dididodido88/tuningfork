@@ -34,6 +34,9 @@ argument_specs:
       linux_common_journald_system_keep_free: {type: str, default: 1G}
       linux_common_journald_runtime_max_use: {type: str, default: 128M}
       linux_common_journald_dropin: {type: path, default: /etc/systemd/journald.conf.d/zz-tuningfork.conf}
+      linux_common_hosts_enabled: {type: bool, default: true}
+      linux_common_hosts_fqdn: {type: str, description: The host's full name. Defaults to the inventory name.}
+      linux_common_hosts_address: {type: str, description: The host's IPv4 address. Defaults to the address of the default route.}
       linux_common_prompt_enabled: {type: bool, default: true}
       linux_common_prompt_file: {type: path, default: /etc/profile.d/tuningfork-prompt.sh}
       linux_common_prompt_colours:

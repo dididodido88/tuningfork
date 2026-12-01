@@ -84,3 +84,49 @@ grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 ```
 
 **Paste back:** the recap, and the `TASK` lines from the second grep (the tasks that changed).
+
+---
+
+## 2026-12-01: registry resolves its own name to 127.0.0.1
+
+**Why:** Harbor's pre-check found that `registry.lab.local` resolves to `127.0.0.1` on the
+registry itself. Proxmox's cloud-init data turns on `manage_etc_hosts`, and cloud-init's Red Hat
+template puts the host's own names on the `127.0.0.1` and `::1` lines of `/etc/hosts`. Every new
+VM has this (db and pss too, where nothing checks for it). `linux_common` now has a `hosts` step.
+It takes the host's own names off the loopback lines and maps them to the host's address. Other
+lines aren't touched, and Proxmox VE hosts are skipped.
+
+### 1. Lint, and the loopback lines before the change
+
+```sh
+cd /srv/tuningfork && git pull
+cd ansible
+yamllint roles/linux_common roles/harbor && ansible-lint roles/linux_common roles/harbor
+ansible -i inventories/lab rocky9 -b -m ansible.builtin.shell -a 'grep -nE "^(127[.]|::1)" /etc/hosts'
+```
+
+### 2. Preview, then apply, on every Rocky host
+
+```sh
+ansible-playbook -i inventories/lab playbooks/linux_common.yml --tags hosts --check --diff 2>&1 \
+  | tee /root/hosts-check.log | grep -E '^[-+][^-+]|PLAY RECAP' -A12
+ansible-playbook -i inventories/lab playbooks/linux_common.yml --tags hosts 2>&1 | tail -20
+ansible -i inventories/lab rocky9 -b -m ansible.builtin.shell \
+  -a 'getent ahostsv4 $(hostname -s) | head -1; grep -nE "^(127[.]|::1)" /etc/hosts'
+```
+
+Each host should resolve its short name to its own `192.168.70.x` address. Its names should be
+gone from the `127.0.0.1` and `::1` lines, and the `localhost` lines should be kept.
+
+### 3. Finish the registry, then run it again
+
+```sh
+ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 \
+  | tee /root/registry-run1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
+ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 | tail -4
+```
+
+The second run must report `changed=0`.
+
+**Paste back:** the lint output, the loopback lines from step 1, the diff and the two outputs from
+step 2, and both recaps from step 3.

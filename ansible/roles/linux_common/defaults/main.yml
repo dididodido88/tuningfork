@@ -14,6 +14,15 @@ linux_common_ntp_package: chrony
 linux_common_ntp_service: chronyd
 linux_common_ntp_config_path: /etc/chrony.conf
 
+# --- /etc/hosts: the host's own names ---
+# Puts the host's full and short name on its own address, and takes them off the 127.0.0.1 and
+# ::1 lines, where cloud-init leaves them. Other lines are left alone. Skipped on Proxmox VE.
+linux_common_hosts_enabled: true
+# The host's full name. The inventory names are full names (registry.lab.local).
+linux_common_hosts_fqdn: "{{ inventory_hostname }}"
+# Its IPv4 address: by default, the address of the interface with the default route.
+linux_common_hosts_address: "{{ ansible_facts.default_ipv4.address | default('') }}"
+
 # --- Login banners (/etc/motd, /etc/issue, /etc/issue.net) ---
 linux_common_banner_enabled: true
 # Keep OS details (\m \r \s \v) out of the banner; CIS 1.7.x checks for them.

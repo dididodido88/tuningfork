@@ -6,6 +6,11 @@
   when: linux_common_ntp_enabled | bool
   tags: [linux_common, ntp]
 
+- name: Configure the host's own entry in /etc/hosts
+  ansible.builtin.import_tasks: hosts.yml
+  when: linux_common_hosts_enabled | bool
+  tags: [linux_common, hosts]
+
 - name: Configure login banners
   ansible.builtin.import_tasks: banner.yml
   when: linux_common_banner_enabled | bool

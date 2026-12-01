@@ -40,8 +40,12 @@
       - harbor_dns_ips | intersect(ansible_facts.all_ipv4_addresses) | length > 0
     fail_msg: >-
       {{ harbor_hostname }} must resolve to this host ({{ ansible_facts.all_ipv4_addresses | join(', ') }});
-      it resolves to [{{ harbor_dns_ips | join(', ') }}]. Create a DNS alias (CNAME)
+      it resolves to [{{ harbor_dns_ips | join(', ') }}].
+      {% if harbor_dns_ips | select('match', '^127[.]') | list | length > 0 %}A 127.x address comes from
+      /etc/hosts: run playbooks/linux_common.yml (tag hosts), which puts the host's names on its own address.
+      {% elif harbor_hostname != inventory_hostname %}Create a DNS alias (CNAME)
       {{ harbor_hostname }} -> {{ inventory_hostname }} (docs/harbor.md, "Prerequisites").
+      {% else %}Check the DNS record of {{ harbor_hostname }}.{% endif %}
     quiet: true
   vars:
     harbor_dns_ips: "{{ harbor_dns.stdout_lines | map('split') | map('first') | unique | list }}"
