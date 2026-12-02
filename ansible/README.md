@@ -404,7 +404,8 @@ roles/
   wazuh_agent_linux/         Wazuh agent on the Rocky VMs and Proxmox hosts (same version as the manager)
   proxmox_monitoring/        read-only Proxmox user and API token for pve-exporter
 playbooks/
-  site.yml                   runs everything in layer order
+  site.yml                   runs everything in layer order (site_prepare.yml, cis_rhel9.yml, site_configure.yml)
+  site_fast.yml              the same without CIS, for routine runs on hosts already hardened
   group_vars/                settings that apply to every environment (see below)
   *.yml                      one playbook per layer / server role
 inventories/
@@ -498,6 +499,19 @@ ansible-playbook -i inventories/CRGS00 playbooks/site.yml --tags journald
 ansible-playbook -i inventories/CRGS01 playbooks/site.yml --limit nas_servers
 ```
 
+**Routine runs: `site_fast.yml`.** The CIS benchmark is the slowest part of a full run: hundreds of tasks,
+rolled out in three batches (one host, a quarter, the rest) for lockout safety. `playbooks/site_fast.yml`
+runs every other layer of `site.yml`, in the same order:
+
+```sh
+ansible-playbook -i inventories/lab playbooks/site_fast.yml --limit 'lb_app:rke2_app'
+```
+
+Use `site.yml` for a new host, after a change to the CIS settings, and regularly, so drift is
+corrected. `site_fast.yml` stops on a Rocky host where CIS has never completed: `cis_rhel9.yml`
+leaves a marker (`/var/lib/tuningfork/cis-applied`, roles/cis_safeguards) after each complete run.
+Hosts hardened before the marker existed need one `site.yml` or `cis_rhel9.yml` run to get it.
+
 Every role has a tag with its own name: `certificates`, `repositories`, `filesystems`, `cloud_init_cleanup`, `linux_common`, `cli_tools`,
 `sssd_ad`, `windows_common`, `nas_server`, `database_server`, `harbor`, `kubectl`, `k8s_bastion`, `postfix_relay`,
 `wazuh_server`, `siem_artifacts`, `load_balancer`, `rke2_server` (and `rke2_rancher` or `rke2_app` for each cluster's play). The CIS role uses `cis`, plus a tag per rule (e.g. `rule_5.1.1`) and per level
@@ -544,7 +558,8 @@ These checks haven't been run yet. Run them on the control node:
    (copy the sections of an existing one), and a row in [Role documentation](#role-documentation).
 2. A group (e.g. `web_servers`) in every environment's `hosts.yml`, plus
    `inventories/<ENV>/group_vars/web_servers.yml`.
-3. `playbooks/<name>.yml` targeting that group, imported from `playbooks/site.yml`.
+3. `playbooks/<name>.yml` targeting that group, imported from `playbooks/site_configure.yml` (which
+   `site.yml` and `site_fast.yml` share).
 4. If CIS would remove or mask something the role needs, set that exception in
    `playbooks/group_vars/<group>.yml` (see `nas_servers.yml`).
 

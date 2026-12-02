@@ -56,7 +56,8 @@ Terraform/Terragrunt (bpg/proxmox) creates the Rocky 9 VMs, and Ansible hardens 
   - `defaults/main.yml` documents every option in plain prose at the top.
   - Internal values go in `vars/main.yml`.
 - **Playbooks.** There is one playbook per role in `ansible/playbooks/` (`rke2_server` has one per cluster:
-  `rke2_rancher.yml`, `rke2_app.yml`). `site.yml` imports them in layer order: certificates, repositories,
+  `rke2_rancher.yml`, `rke2_app.yml`). `site.yml` imports them in layer order (through `site_prepare.yml`, `cis_rhel9.yml` and
+  `site_configure.yml`; `site_fast.yml` is the same without CIS): certificates, repositories,
   filesystems, cloud-init cleanup, CIS, common, server roles, load balancers, the RKE2 clusters (Rancher, then
   application), `siem.yml` (SIEM VM), `siem_agents.yml` (monitored hosts).
 - **Mirror downloads.** Playbooks that download from the mirror run `certificates` `verify_trust` as a pre_task, on

@@ -1,0 +1,23 @@
+---
+# Preparation steps before CIS, imported by site.yml and site_fast.yml (keep both using this file).
+#   certificates -> repositories -> data disks -> retire cloud-init
+
+# First, and keep it first: trust the internal root CA and install host certificates, so later
+# plays can reach the HTTPS mirror (env_repo_base_url) and other internal services
+# (Harbor) signed by that CA. Plays that download from the mirror check this first.
+- name: Certificates
+  ansible.builtin.import_playbook: certificates.yml
+
+# Then point hosts at the internal mirror, since later plays install packages.
+- name: Package repositories
+  ansible.builtin.import_playbook: repositories.yml
+
+# Before CIS: CIS rewrites an fstab entry (dropping UUID=) if a mount lacks one of
+# its options, so the disks are mounted with those options first.
+- name: Data disks
+  ansible.builtin.import_playbook: filesystems.yml
+
+# Before CIS: the CIS lockout pre-check (roles/cis_safeguards) stops a host where a local
+# login account would lose SSH access, and cloud-init's default account cloud-user is one.
+- name: Retire cloud-init
+  ansible.builtin.import_playbook: cloud_init_cleanup.yml

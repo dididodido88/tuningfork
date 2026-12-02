@@ -85,3 +85,53 @@ grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 
 **Paste back:** the recap, and the `TASK` lines from the second grep (the tasks that changed).
 
+
+---
+
+## 2026-12-02: `site_fast.yml`, a routine run without CIS
+
+**Why:** a full `site.yml` takes too long, mostly because of the CIS benchmark (hundreds of tasks,
+rolled out in three batches). `playbooks/site_fast.yml` runs every other layer in the same order.
+`site.yml` now imports `site_prepare.yml`, `cis_rhel9.yml` and `site_configure.yml`, and
+`site_fast.yml` the same two files without CIS, so the layer list exists once. So that a routine run
+never configures an unhardened host, `cis_rhel9.yml` leaves a marker
+(`/var/lib/tuningfork/cis-applied`) after each complete run, and `site_fast.yml` stops on a Rocky
+host without it. The existing hosts don't have the marker yet: one CIS run gives it to them.
+
+### 1. Pull, lint, syntax check
+
+```sh
+cd /srv/tuningfork && git pull
+cd ansible
+yamllint . && ansible-lint && scripts/check-no-requirement-ids.sh
+ansible-playbook -i inventories/lab playbooks/site.yml --syntax-check
+ansible-playbook -i inventories/lab playbooks/site_fast.yml --syntax-check
+```
+
+### 2. The guard stops a host without the marker (changes nothing)
+
+```sh
+ansible-playbook -i inventories/lab playbooks/site_fast.yml --limit node01.lab.local 2>&1 \
+  | grep -E 'no CIS marker|PLAY RECAP' -A2
+```
+
+Expect `failed=1` with "has no CIS marker".
+
+### 3. One CIS run gives every Rocky host its marker (slow, once)
+
+```sh
+ansible-playbook -i inventories/lab playbooks/cis_rhel9.yml 2>&1 | tee /root/cis-marker.log | tail -20
+ansible -i inventories/lab rocky9 -b -m ansible.builtin.command -a 'cat /var/lib/tuningfork/cis-applied'
+```
+
+### 4. A timed routine run
+
+```sh
+time ansible-playbook -i inventories/lab playbooks/site_fast.yml --limit 'lb_app:rke2_app' 2>&1 | tail -8
+```
+
+Must report `changed=0`. Compare the time with the earlier full run of the same hosts (about 14
+minutes).
+
+**Paste back:** the lint and syntax output, the recaps of steps 2 and 3, the marker lines, and
+step 4's recap and time.

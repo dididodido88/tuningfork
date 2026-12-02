@@ -1,0 +1,55 @@
+---
+# Every layer after CIS, imported by site.yml and site_fast.yml (keep both using this file):
+#   2. common OS config + CLI tools + AD logins -> 3. server roles -> 4. SIEM VM (siem.yml)
+#   -> 5. SIEM agents and exporters (siem_agents.yml)
+# A new server role's playbook is imported here.
+
+- name: Common Linux configuration
+  ansible.builtin.import_playbook: linux_common.yml
+
+- name: Common CLI tools
+  ansible.builtin.import_playbook: cli_tools.yml
+
+# After common Linux config (NTP must be right before the Kerberos join). Skipped in
+# environments where sssd_ad_enabled is false.
+- name: Active Directory logins
+  ansible.builtin.import_playbook: sssd_ad.yml
+
+- name: Common Windows configuration
+  ansible.builtin.import_playbook: windows_common.yml
+
+- name: NAS servers (NFS exports)
+  ansible.builtin.import_playbook: nas_server.yml
+
+- name: Database servers
+  ansible.builtin.import_playbook: database_server.yml
+
+- name: Harbor registry (container images and Helm charts)
+  ansible.builtin.import_playbook: harbor.yml
+
+- name: Kubectl on kubectl_hosts
+  ansible.builtin.import_playbook: kubectl.yml
+
+- name: Kubernetes bastion hosts
+  ansible.builtin.import_playbook: k8s_bastion.yml
+
+# Before the Rancher cluster: its nodes after the first join through the load balancer.
+- name: Load balancers (keepalived and HAProxy)
+  ansible.builtin.import_playbook: load_balancer.yml
+
+# After Harbor (every image comes from it). Rancher Server itself is deployed afterwards, by hand:
+# terraform/k8s/<ENV>/rancher-server.
+- name: Rancher RKE2 cluster
+  ansible.builtin.import_playbook: rke2_rancher.yml
+
+# Standalone, or prepared for Rancher to manage (app_cluster_rancher_managed in group_vars/all).
+- name: Application RKE2 cluster
+  ansible.builtin.import_playbook: rke2_app.yml
+
+# SIEM VM (Wazuh, monitoring and log collectors): after the common layers, which it needs
+# (host certificate, mirror, data disks).
+- name: SIEM and observability stack
+  ansible.builtin.import_playbook: siem.yml
+
+- name: SIEM agents and exporters on the monitored hosts
+  ansible.builtin.import_playbook: siem_agents.yml

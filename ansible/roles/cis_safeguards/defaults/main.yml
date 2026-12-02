@@ -42,3 +42,7 @@ cis_safeguards_rp_filter_ignore_interfaces: "^(docker[0-9]+|br-[0-9a-f]+|veth.*|
 cis_safeguards_authselect_allowed_profiles: [sssd, local]
 # Features CIS re-applies itself; any other feature on the current profile would be dropped.
 cis_safeguards_authselect_cis_features: [with-faillock, with-pwquality, with-pwhistory, without-nullok]
+
+# Written after each complete CIS run (tasks/applied.yml) and required by playbooks/site_fast.yml,
+# which leaves CIS out (tasks/require_applied.yml).
+cis_safeguards_applied_marker: /var/lib/tuningfork/cis-applied

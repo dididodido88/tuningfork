@@ -12,7 +12,10 @@ stop the host if a lockout risk remains. The post-checks prove a new SSH login a
 | Set variables in | `inventories/<ENV>/group_vars/rocky9.yml` |
 | Background | [ansible/README.md](../../README.md), "CIS lockout safeguards" |
 
-This role has no `tasks/main.yml`. It has two entry points, used with `tasks_from`:
+This role has no `tasks/main.yml`. Its entry points are used with `tasks_from`: `preflight` and
+`verify` around CIS, as below, plus `applied` and `require_applied` for the CIS marker (see "CIS marker").
+
+The two lockout checks:
 
 ```yaml
 pre_tasks:
@@ -56,6 +59,15 @@ It reads `rhel9cis_*` settings, so it must run in the same play as `RHEL9-CIS`.
 
 A failure stops the play, so later hosts in the staged rollout aren't touched.
 
+## CIS marker (`applied`, `require_applied`)
+
+- **`applied`** runs in `playbooks/cis_rhel9.yml` after the post-checks, tagged `cis`, so it runs only
+  when the benchmark itself ran. It writes `cis_safeguards_applied_marker`, with fixed content, so a
+  rerun changes nothing.
+- **`require_applied`** runs in `playbooks/site_fast.yml`, which leaves CIS out. It stops a Rocky host
+  without the marker, so a routine run never configures a host that was never hardened. Run
+  `site.yml` (or `cis_rhel9.yml`) on it once.
+
 ## Variables
 
 Set per environment:
@@ -80,6 +92,7 @@ Optional:
 | `cis_safeguards_rp_filter_ignore_interfaces` | regex for Docker, Podman, libvirt and CNI bridges | Interfaces that don't count as a second IPv4 interface. |
 | `cis_safeguards_authselect_allowed_profiles` | `[sssd, local]` | authselect base profiles that CIS may replace. |
 | `cis_safeguards_authselect_cis_features` | `[with-faillock, with-pwquality, with-pwhistory, without-nullok]` | Features CIS re-applies itself. Any other feature on the current profile would be lost, so the host stops. |
+| `cis_safeguards_applied_marker` | `/var/lib/tuningfork/cis-applied` | Marker written after a complete CIS run and required by `site_fast.yml`. |
 
 Variables from other roles that the checks read: `rhel9cis_firewall`, `rhel9cis_default_zone`,
 `rhel9cis_rule_3_3_7`, `rhel9cis_disruption_high`, `rhel9cis_allow_authselect_updates`,

@@ -35,3 +35,10 @@
         name: cis_safeguards
         tasks_from: verify
       tags: [always]
+
+    # Only when the benchmark ran (tag cis): the marker playbooks/site_fast.yml requires.
+    - name: Mark CIS as applied
+      ansible.builtin.import_role:
+        name: cis_safeguards
+        tasks_from: applied
+      tags: [cis]

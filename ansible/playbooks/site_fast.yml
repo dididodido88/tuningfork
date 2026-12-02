@@ -1,0 +1,30 @@
+---
+# Routine run: every layer of site.yml except the CIS benchmark, which is the slowest part of a
+# full run (hundreds of tasks, rolled out in three batches). For hosts that are already hardened:
+# use it after a change to a role, an inventory value or a certificate.
+#
+#   ansible-playbook -i inventories/lab playbooks/site_fast.yml --limit <hosts>
+#
+# Use playbooks/site.yml instead for a new host, after a change to the CIS settings
+# (playbooks/group_vars/rocky9.yml, inventories/<ENV>/group_vars/rocky9.yml) or the vendored
+# role, and regularly, so the benchmark is reapplied where something drifted.
+#
+# A Rocky host that CIS has never completed on is stopped here: playbooks/cis_rhel9.yml leaves a
+# marker after each successful run (roles/cis_safeguards, tasks applied.yml).
+
+- name: Preparation
+  ansible.builtin.import_playbook: site_prepare.yml
+
+- name: Check CIS has been applied
+  hosts: rocky9
+  become: true
+  gather_facts: false
+  tasks:
+    - name: CIS marker check
+      ansible.builtin.import_role:
+        name: cis_safeguards
+        tasks_from: require_applied
+      tags: [always]
+
+- name: Configuration
+  ansible.builtin.import_playbook: site_configure.yml

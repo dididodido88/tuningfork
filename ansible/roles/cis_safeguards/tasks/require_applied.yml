@@ -1,0 +1,17 @@
+---
+# Imported by playbooks/site_fast.yml, which leaves CIS out: stop on a host CIS has never
+# completed on, so a routine run can't configure an unhardened host.
+- name: Require applied | Look for the CIS marker
+  ansible.builtin.stat:
+    path: "{{ cis_safeguards_applied_marker }}"
+    get_checksum: false
+  register: cis_safeguards_marker
+
+- name: Require applied | Stop if CIS has never completed here
+  ansible.builtin.assert:
+    that: cis_safeguards_marker.stat.exists
+    fail_msg: >-
+      {{ inventory_hostname }} has no CIS marker ({{ cis_safeguards_applied_marker }}): CIS has never
+      completed on it, or not since the marker was introduced. Run playbooks/site.yml (or
+      playbooks/cis_rhel9.yml) on it once; site_fast.yml works after that.
+    quiet: true
