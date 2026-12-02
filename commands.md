@@ -135,3 +135,72 @@ minutes).
 
 **Paste back:** the lint and syntax output, the recaps of steps 2 and 3, the marker lines, and
 step 4's recap and time.
+
+---
+
+## 2026-12-02: SIEM dashboards, step 0: what this Wazuh and Grafana expect (read-only)
+
+**Why:** you chose, for sentinel:
+- Wazuh: alerts for the CIS audit keys, **and** every raw event (journal and audit) searchable,
+  kept 7 days;
+- Grafana: community dashboards (pinned like other SIEM artifacts) plus dashboards written here.
+
+What decides the code is version-specific: how Filebeat ships archives in Wazuh 4.14, which fields
+the audit decoder fills, whether the indexer has the retention (ISM) plugin, and how the community
+dashboards name their data source. Nothing below changes anything. Passwords are typed at curl's
+prompt, never pasted here.
+
+### 1. On sentinel, as root: Filebeat and the archives
+
+```sh
+grep -n -B2 -A4 'archives' /etc/filebeat/filebeat.yml
+ls /usr/share/filebeat/module/wazuh/
+cat /usr/share/filebeat/module/wazuh/archives/manifest.yml /usr/share/filebeat/module/wazuh/archives/config/*.yml
+grep -n -A4 '"index_patterns"' /etc/filebeat/wazuh-template.json
+du -sh /var/ossec/logs/archives; ls -l /var/ossec/logs/archives/$(date +%Y)/$(date +%b)/ | tail -5
+df -h /var/lib/wazuh-indexer /var/ossec
+```
+
+### 2. On sentinel: what the audit decoder gives (field names and keys only, no event contents)
+
+```sh
+grep -n 'audit-keys\|audit.key\|<list' /var/ossec/ruleset/rules/0365-auditd_rules.xml | head -30
+cat /var/ossec/etc/lists/audit-keys
+tail -n 20000 /var/ossec/logs/archives/archives.json | jq -c 'select(.decoder.name == "auditd") | .data.audit | keys' | sort | uniq -c | sort -rn | head -5
+tail -n 20000 /var/ossec/logs/archives/archives.json | jq -r 'select(.decoder.name == "auditd") | .data.audit.key // "-"' | sort | uniq -c | sort -rn
+tail -n 20000 /var/ossec/logs/archives/archives.json | jq -r '.decoder.name // "-"' | sort | uniq -c | sort -rn | head -15
+```
+
+### 3. On sentinel: indexer plugins, index patterns and the dashboard version
+
+```sh
+curl -sk -u admin 'https://127.0.0.1:9200/_cat/plugins?h=component' | sort -u
+curl -sk -u admin 'https://127.0.0.1:9200/_cat/indices/wazuh-*?h=index,docs.count,store.size&s=index' | tail -10
+curl -sk -u admin 'https://127.0.0.1:9200/_plugins/_ism/policies' | jq -r '.policies[]?.policy.policy_id'
+grep -m1 '"version"' /usr/share/wazuh-dashboard/package.json
+curl -sk -u admin 'https://127.0.0.1/api/saved_objects/_find?type=index-pattern&fields=title' | jq -r '.saved_objects[].attributes.title'
+```
+
+Each `curl` asks for the `admin` password (`vault_wazuh_indexer_admin_password`).
+
+### 4. Downloads, on an internet machine (a list, not a script)
+
+Two community dashboards for Grafana. On each page, pick the latest revision, use
+"Download JSON", and note the revision number:
+
+| Dashboard | Page | Put on the mirror as |
+|---|---|---|
+| Node Exporter Full (OS metrics of every host) | https://grafana.com/grafana/dashboards/1860 | `/repo/grafana/dashboards/node-exporter-full-rev<N>.json` |
+| Proxmox via Prometheus (prometheus-pve-exporter) | https://grafana.com/grafana/dashboards/10347 | `/repo/grafana/dashboards/proxmox-via-prometheus-rev<N>.json` |
+
+Also check each dashboard's licence (its page links to the source repository) and tell me what it
+is. Then, on maestro:
+
+```sh
+cd /repo/grafana/dashboards
+sha256sum *.json
+for f in *.json; do echo "== $f"; jq -c '.__inputs // [] | map({name, type, pluginId})' "$f"
+  grep -o '"uid": *"[$][^"]*"' "$f" | sort | uniq -c; jq -r '.schemaVersion' "$f"; done
+```
+
+**Paste back:** the output of steps 1 to 4, and the two licences.
