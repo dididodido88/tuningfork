@@ -60,7 +60,7 @@
           - clusterregistrationtokens.management.cattle.io
           - default-token
           - -o
-          - jsonpath={.status.nodeCommand}{"|"}{.status.expiresAt}{"|"}{.status.tokenSecretName}
+          - jsonpath={.status.expiresAt}{"|"}{.status.tokenSecretName}{"|"}{.status.nodeCommand}
       register: rke2_registration
       changed_when: false
       failed_when: false
@@ -80,11 +80,13 @@
 
     - name: RKE2 | Join, once the registration token is there
       when: (rke2_registration.stdout | default('')) | length > 0
+      # The command comes last and the split stops after two fields: Rancher's nodeCommand is
+      # "curl ... | sudo sh ...", so it holds a | of its own.
       vars:
-        rke2_registration_parts: "{{ rke2_registration.stdout.split('|') }}"
-        rke2_registration_command: "{{ rke2_registration_parts[0] }}"
-        rke2_registration_expires: "{{ rke2_registration_parts[1] }}"
-        rke2_registration_secret: "{{ rke2_registration_parts[2] }}"
+        rke2_registration_parts: "{{ rke2_registration.stdout.split('|', 2) + ['', ''] }}"
+        rke2_registration_expires: "{{ rke2_registration_parts[0] }}"
+        rke2_registration_secret: "{{ rke2_registration_parts[1] }}"
+        rke2_registration_command: "{{ rke2_registration_parts[2] }}"
       block:
         - name: RKE2 | Read the registration token
           ansible.builtin.command:
@@ -101,6 +103,8 @@
               - jsonpath={.data.token}
           register: rke2_registration_token
           changed_when: false
+          # Judged by the check below, which can show kubectl's error: no_log hides this result.
+          failed_when: false
           check_mode: false
           delegate_to: localhost
           become: false
@@ -110,15 +114,19 @@
         - name: RKE2 | Check the registration details
           ansible.builtin.assert:
             that:
+              - rke2_registration_secret | length > 0
+              - rke2_registration_token.rc == 0
               - rke2_registration_token.stdout | length > 0
               - rke2_registration_command | regex_findall('--server (https://[^ ]+)') | length == 1
               - rke2_registration_command | regex_findall('--ca-checksum ([0-9a-f]{64})') | length == 1
+              - rke2_registration_expires is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$')
               - (rke2_registration_expires | to_datetime('%Y-%m-%dT%H:%M:%SZ')) > now(utc=true)
             fail_msg: >-
               The registration token of cluster '{{ rke2_rancher_cluster }}' is missing, unreadable or
-              expired (expires {{ rke2_registration_expires }}). Rancher renews it; check
-              ClusterRegistrationToken default-token in namespace {{ rke2_rancher_cluster_id.stdout }}
-              on the Rancher cluster.
+              expired (secret '{{ rke2_registration_secret }}' in namespace {{ rke2_rancher_cluster_id.stdout }},
+              expires {{ rke2_registration_expires }}). kubectl said:
+              {{ rke2_registration_token.stderr | default('') | trim }}. Rancher renews the token; check
+              ClusterRegistrationToken default-token in that namespace on the Rancher cluster.
             quiet: true
 
         - name: RKE2 | Download Rancher's system agent installer

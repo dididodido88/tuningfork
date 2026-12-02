@@ -87,53 +87,62 @@ grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 
 ---
 
-## 2026-12-01: finish the registry, run until `changed=0`
+## 2026-12-02: join the `app` nodes through Rancher, then finish rancher-config
 
-**Why:** the Harbor play passed on a rerun, so the 5-second LDAP timeout on the first AD group
-search was a one-off. DNS and LDAPS were both fine. The group search is now retried (3 times, 10
-seconds apart) in case it happens again. What's left is the whole `site.yml` on the registry: the
-first run may still change a few things, and the second must report `changed=0`.
+**Why:** the first real join through `rke2_server` stopped at "Read the registration token". The
+role read Rancher's `nodeCommand|expiresAt|tokenSecretName` and split it on `|`. But
+`nodeCommand` is `curl ... | sudo sh ...` and has a `|` of its own, so the expiry date was taken
+for the secret's name. The command now comes last and the split stops after two fields. If the
+token can't be read, the check now shows kubectl's error; until now it was hidden by `no_log`.
+
+### 1. Pull, lint, and the secret's key names (no values shown)
 
 ```sh
 cd /srv/tuningfork && git pull
 cd ansible
-yamllint roles/harbor && ansible-lint roles/harbor
-ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 \
-  | tee /root/registry-run1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A2
-ansible-playbook -i inventories/lab playbooks/site.yml --limit registry.lab.local 2>&1 \
-  | tee /root/registry-run2.log | tail -4
+yamllint roles/rke2_server && ansible-lint roles/rke2_server
+kubectl --kubeconfig ~/.kube/lab-rancher-cluster.yaml -n c-m-xktwz24n get secret crt-token-default-token \
+  -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}{{"\n"}}'
 ```
 
-If the second run reports `changed` above 0, also run
-`grep -B3 '^changed:' /root/registry-run2.log | grep TASK`.
+The role reads the key `token`, so the last command must list it.
 
-**Paste back:** the lint output and both recaps (and the `TASK` lines, if any).
-
----
-
-## 2026-12-01: rancher-config on the new Rancher (plan hung on the System project)
-
-**Why:** with a fresh state, the plan read Rancher's `System` project before the bootstrap
-existed, so the provider had no URL or token yet and the read hung. 903f8c7 makes that read wait
-for the bootstrap. For this first apply, before any `app` node has joined, also leave out the two
-settings that need a running cluster: the CA file and Traefik's certificate secret.
+### 2. Join, then run again
 
 ```sh
-cd /srv/tuningfork && git pull
-cd terraform/k8s/lab/rancher-config
-# In terragrunt.hcl, for this first apply only:
-#   app_cluster_ace_ca_file      = null
-#   app_cluster_certificate_name = null
-# then type the secrets at the prompts in the header of terragrunt.hcl, and:
-terragrunt apply
+ansible-playbook -i inventories/lab playbooks/site.yml --limit 'lb_app:rke2_app' 2>&1 \
+  | tee /root/app-join1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A6
+ls -l ~/.kube/lab-app-cluster.yaml
+ansible-playbook -i inventories/lab playbooks/site.yml --limit 'lb_app:rke2_app' 2>&1 | tail -6
 ```
 
-Then join the app nodes from `ansible/` (`site.yml --limit 'lb_app:rke2_app'`, until
-`changed=0`), fetch the CA, put both settings back, and apply again:
+Each node joins in turn and is Ready before the next. The second run must report `changed=0`.
+
+### 3. The cluster's CA, then rancher-config's second apply
 
 ```sh
 ansible -i inventories/lab node01.lab.local -b -m ansible.builtin.fetch \
   -a "src=/var/lib/rancher/rke2/server/tls/server-ca.crt dest=/srv/security/certificates/files/lab.local/app/rke2-server-ca.crt flat=true"
 ```
 
-**Paste back:** the end of each apply (the `Apply complete` line, or the error).
+In `terraform/k8s/lab/rancher-config/terragrunt.hcl`, put back the two lines you set to `null`:
+
+```hcl
+app_cluster_ace_ca_file      = "/srv/security/certificates/files/lab.local/app/rke2-server-ca.crt"
+app_cluster_certificate_name = "app"
+```
+
+Type the secrets at the prompts in the unit's header, then `terragrunt apply`, then
+`terragrunt plan`, which must show no changes.
+
+### 4. One more run on the nodes
+
+```sh
+cd /srv/tuningfork/ansible
+ansible-playbook -i inventories/lab playbooks/site.yml --limit 'lb_app:rke2_app' 2>&1 | tail -6
+```
+
+The CIS audit rules pick up the programs RKE2 added. Run until it reports `changed=0`.
+
+**Paste back:** the lint output and key names from step 1, the recaps from steps 2 and 4, and the
+end of the apply and plan from step 3.
