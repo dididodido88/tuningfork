@@ -87,62 +87,91 @@ grep -B1 '^changed:' /root/sentinel-run3.log | grep '^TASK' | sort | uniq -c
 
 ---
 
-## 2026-12-02: join the `app` nodes through Rancher, then finish rancher-config
+## 2026-12-02: finish rancher-config, check the app cluster, then app-cluster-config
 
-**Why:** the first real join through `rke2_server` stopped at "Read the registration token". The
-role read Rancher's `nodeCommand|expiresAt|tokenSecretName` and split it on `|`. But
-`nodeCommand` is `curl ... | sudo sh ...` and has a `|` of its own, so the expiry date was taken
-for the secret's name. The command now comes last and the split stops after two fields. If the
-token can't be read, the check now shows kubectl's error; until now it was hidden by `no_log`.
+**Why:** the app nodes joined through the role: three runs, the last with `changed=0`. The second
+run's changes were the CIS audit rules picking up RKE2's programs, as expected. The CA is fetched,
+and the saved `rancher-config` plan shows only the post-join changes: the CA on the Authorized
+Cluster Endpoint, Traefik's chart values and its certificate secret. What's left: apply it, check
+the result, then the cluster's post-install unit.
 
-### 1. Pull, lint, and the secret's key names (no values shown)
+### 1. Apply rancher-config, then a clean plan
 
-```sh
-cd /srv/tuningfork && git pull
-cd ansible
-yamllint roles/rke2_server && ansible-lint roles/rke2_server
-kubectl --kubeconfig ~/.kube/lab-rancher-cluster.yaml -n c-m-xktwz24n get secret crt-token-default-token \
-  -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}{{"\n"}}'
-```
-
-The role reads the key `token`, so the last command must list it.
-
-### 2. Join, then run again
+Type the secrets at the prompts in the header of `terraform/k8s/lab/rancher-config/terragrunt.hcl`,
+then:
 
 ```sh
-ansible-playbook -i inventories/lab playbooks/site.yml --limit 'lb_app:rke2_app' 2>&1 \
-  | tee /root/app-join1.log | grep -E '^(fatal|failed)|FAILED|PLAY RECAP' -A6
-ls -l ~/.kube/lab-app-cluster.yaml
-ansible-playbook -i inventories/lab playbooks/site.yml --limit 'lb_app:rke2_app' 2>&1 | tail -6
+cd /srv/tuningfork/terraform/k8s/lab/rancher-config
+terragrunt apply
+terragrunt plan -detailed-exitcode -lock=false >/dev/null 2>&1; echo "exit=$?"
 ```
 
-Each node joins in turn and is Ready before the next. The second run must report `changed=0`.
+`exit=0` means no changes. 2 means changes are left; then paste the plan.
 
-### 3. The cluster's CA, then rancher-config's second apply
+### 2. Check the app cluster from maestro
 
 ```sh
-ansible -i inventories/lab node01.lab.local -b -m ansible.builtin.fetch \
-  -a "src=/var/lib/rancher/rke2/server/tls/server-ca.crt dest=/srv/security/certificates/files/lab.local/app/rke2-server-ca.crt flat=true"
+# Traefik's default certificate on 443 through lb-app: the app certificate from the internal CA
+openssl s_client -connect app.lab.local:443 -servername app.lab.local </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -ext subjectAltName
+# The nodes, through the admin kubeconfig the join wrote
+kubectl --kubeconfig ~/.kube/lab-app-cluster.yaml get nodes -o wide
 ```
 
-In `terraform/k8s/lab/rancher-config/terragrunt.hcl`, put back the two lines you set to `null`:
-
-```hcl
-app_cluster_ace_ca_file      = "/srv/security/certificates/files/lab.local/app/rke2-server-ca.crt"
-app_cluster_certificate_name = "app"
-```
-
-Type the secrets at the prompts in the unit's header, then `terragrunt apply`, then
-`terragrunt plan`, which must show no changes.
-
-### 4. One more run on the nodes
+In Rancher, download the `app` cluster's kubeconfig (Cluster Management, `app`, Download
+KubeConfig), copy it to maestro, and check the direct context through lb-app:
 
 ```sh
-cd /srv/tuningfork/ansible
-ansible-playbook -i inventories/lab playbooks/site.yml --limit 'lb_app:rke2_app' 2>&1 | tail -6
+kubectl --kubeconfig <downloaded file> config get-contexts
+kubectl --kubeconfig <downloaded file> --context app-fqdn get nodes
 ```
 
-The CIS audit rules pick up the programs RKE2 added. Run until it reports `changed=0`.
+### 3. app-cluster-config (step 6 of the build)
 
-**Paste back:** the lint output and key names from step 1, the recaps from steps 2 and 4, and the
-end of the apply and plan from step 3.
+It needs the sub-CA `app-cluster-ca` in the certificate tree (scripts/certificates/subCA/init-sub-ca.sh).
+If the new certificates didn't create it again, run that script first.
+
+```sh
+ls -l /srv/security/certificates/files/lab.local/app-cluster-ca/
+cd /srv/tuningfork/terraform/k8s/lab/app-cluster-config
+read -rsp "grafana_admin_password: " TF_VAR_grafana_admin_password; echo; export TF_VAR_grafana_admin_password
+terragrunt init && terragrunt apply
+terragrunt plan -detailed-exitcode -lock=false >/dev/null 2>&1; echo "exit=$?"
+```
+
+### 4. PVC test on both storage classes
+
+```sh
+# IMG: a small image with sh (busybox or similar) that is in Harbor; set it before running.
+IMG=registry.lab.local/<project>/<image>:<tag>
+export KUBECONFIG=~/.kube/lab-app-cluster.yaml
+for c in m-shared-pv m-dedicated-pv; do
+kubectl apply -f - <<YAML
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: test-$c, namespace: default}
+spec: {storageClassName: $c, accessModes: [ReadWriteMany], resources: {requests: {storage: 1Mi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: test-$c, namespace: default}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: w
+      image: $IMG
+      command: [sh, -c, "echo ok > /data/test && cat /data/test"]
+      volumeMounts: [{name: d, mountPath: /data}]
+  volumes: [{name: d, persistentVolumeClaim: {claimName: test-$c}}]
+YAML
+done
+sleep 30; kubectl get pvc,pod -n default
+kubectl logs -n default test-m-shared-pv; kubectl logs -n default test-m-dedicated-pv
+kubectl delete pod,pvc -n default test-m-shared-pv test-m-dedicated-pv
+unset KUBECONFIG
+```
+
+Say which image you used.
+
+**Paste back:** `exit=` from steps 1 and 3, the output of step 2, and the `get pvc,pod` and logs
+from step 4.
