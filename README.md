@@ -99,7 +99,7 @@ cluster, so a first build alternates between Terraform and Ansible:
 | 3 | Rancher Server | `k8s/<ENV>/rancher-server` | |
 | 4 | Rancher's configuration (admin, AD login, roles, monitoring) and the app cluster `app`, defined in Rancher. Rancher generates its join token | `k8s/<ENV>/rancher-config` | |
 | 5 | Load balancer and app nodes; each node joins `app` | `live/<ENV>/lb-app`, `app-cluster` | `site.yml --limit 'lb_app:rke2_app'`, which reads the join token from Rancher |
-| 6 | `app` post-install: the default ingress certificate, monitoring, csi-driver-nfs and its storage classes, cert-manager, trust-manager, and later dependencies | `k8s/<ENV>/app-cluster-config` | |
+| 6 | `app` post-install: monitoring, csi-driver-nfs and its storage classes, cert-manager, trust-manager, and later dependencies; then cert-manager's ClusterIssuer and the trust bundle. The default ingress certificate is applied with step 4's unit, after the join | `k8s/<ENV>/app-cluster-config`, then `k8s/<ENV>/app-cluster-pki` | |
 | 7 | The user workloads on `app` | to be developed | |
 
 Run before steps 3 and 4, the app-cluster play prepares the nodes and leaves the join for step 5.

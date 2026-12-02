@@ -2,6 +2,7 @@
 # the nodes joined): what the cluster needs before user workloads arrive.
 #   - csi-driver-nfs, and storage classes on the NAS (storage.tf);
 #   - cert-manager and trust-manager, installed without an issuer or bundle (certificates.tf);
+#     those are in terraform/k8s/<ENV>/app-cluster-pki, applied after this unit;
 #   - monitoring: kube-prometheus-stack and Rancher's dashboards, as on the Rancher cluster
 #     (monitoring.tf).
 # Every chart comes from the mirror (/repo on the control node) and every image from Harbor's

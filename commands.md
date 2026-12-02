@@ -126,18 +126,35 @@ kubectl --kubeconfig <downloaded file> config get-contexts
 kubectl --kubeconfig <downloaded file> --context app-fqdn get nodes
 ```
 
-### 3. app-cluster-config (step 6 of the build)
+### 3. app-cluster-config, the sub-CA, then app-cluster-pki (step 6 of the build)
 
-It needs the sub-CA `app-cluster-ca` in the certificate tree (scripts/certificates/subCA/init-sub-ca.sh).
-If the new certificates didn't create it again, run that script first.
+**Update (after the first try):** the plan failed twice over. The sub-CA `app-cluster-ca` was
+missing, and the ClusterIssuer and trust Bundle couldn't be planned before cert-manager and
+trust-manager (in the same unit) had installed their CRDs. Both now live in the new unit
+`app-cluster-pki`, applied after `app-cluster-config`. Pull first. Nothing from the failed try was
+applied.
 
 ```sh
-ls -l /srv/security/certificates/files/lab.local/app-cluster-ca/
-cd /srv/tuningfork/terraform/k8s/lab/app-cluster-config
+cd /srv/tuningfork && git pull
+# a) The charts, storage and monitoring
+cd terraform/k8s/lab/app-cluster-config
 read -rsp "grafana_admin_password: " TF_VAR_grafana_admin_password; echo; export TF_VAR_grafana_admin_password
 terragrunt init && terragrunt apply
 terragrunt plan -detailed-exitcode -lock=false >/dev/null 2>&1; echo "exit=$?"
+
+# b) The sub-CA (asks once for the root key's passphrase; refuses if it exists already)
+cd /srv/tuningfork/scripts/certificates/subCA && DOMAIN_NAME=lab.local ./init-sub-ca.sh
+ls -l /srv/security/certificates/files/lab.local/app-cluster-ca/
+
+# c) The ClusterIssuer and the trust bundle (nothing to type)
+cd /srv/tuningfork/terraform/k8s/lab/app-cluster-pki
+terragrunt init && terragrunt apply
+terragrunt plan -detailed-exitcode -lock=false >/dev/null 2>&1; echo "exit=$?"
+kubectl --kubeconfig ~/.kube/lab-app-cluster.yaml get clusterissuer,bundle
+kubectl --kubeconfig ~/.kube/lab-app-cluster.yaml -n default get configmap internal-ca-bundle
 ```
+
+Each `exit=` must be 0. The ClusterIssuer `internal-ca` must show `READY True`.
 
 ### 4. PVC test on both storage classes
 
@@ -173,5 +190,5 @@ unset KUBECONFIG
 
 Say which image you used.
 
-**Paste back:** `exit=` from steps 1 and 3, the output of step 2, and the `get pvc,pod` and logs
+**Paste back:** `exit=` from steps 1 and 3, the output of step 2, the `get` output from step 3, and the `get pvc,pod` and logs
 from step 4.

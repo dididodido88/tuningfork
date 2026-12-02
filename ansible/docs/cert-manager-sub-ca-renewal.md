@@ -7,7 +7,7 @@ old one. Everything runs on maestro, as root, from `/srv/tuningfork`. The exampl
 kubeconfig and the unit path.
 
 Background: [scripts/certificates/README.md](../../scripts/certificates/README.md) (the sub-CA)
-and [the app-cluster-config module](../../terraform/modules/app-cluster-config/README.md)
+and [the app-cluster-pki module](../../terraform/modules/app-cluster-pki/README.md)
 ("Certificates and trust").
 
 ## How the swap works
@@ -93,7 +93,7 @@ test certificate signed by the old sub-CA.
    Expect `CA:TRUE, pathlen:0`, the same permitted DNS names as the old sub-CA, serverAuth and
    clientAuth, and `OK`.
 
-3. **Point the unit at it.** In `terraform/k8s/lab/app-cluster-config/terragrunt.hcl`, change:
+3. **Point the unit at it.** In `terraform/k8s/lab/app-cluster-pki/terragrunt.hcl`, change:
 
    ```hcl
    issuer_ca_name = "app-cluster-ca-2029"
@@ -101,11 +101,10 @@ test certificate signed by the old sub-CA.
 
    Commit the change, so the repository matches the cluster.
 
-4. **Plan.** The unit prompts for Grafana's admin password, as on every run:
+4. **Plan.** Nothing is typed for this unit:
 
    ```sh
-   read -rsp "grafana_admin_password: " TF_VAR_grafana_admin_password; echo; export TF_VAR_grafana_admin_password
-   cd /srv/tuningfork/terraform/k8s/lab/app-cluster-config && terragrunt plan
+   cd /srv/tuningfork/terraform/k8s/lab/app-cluster-pki && terragrunt plan
    ```
 
    Expect exactly two changes, both in place:

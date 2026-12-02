@@ -106,7 +106,7 @@ revocation can't depend on HTTPS. Every certificate carries the address of its i
 - `sign.sh` and `init-sub-ca.sh` give theirs `http://pki.<DOMAIN_NAME>/crl/root.crl`
   (`CRL_URL`, `CRL_BASE_URL`);
 - cert-manager gives every certificate it issues `http://pki.<DOMAIN_NAME>/crl/<sub-CA>.crl`,
-  through the ClusterIssuer (`pki_base_url` in `terraform/k8s/<ENV>/app-cluster-config`).
+  through the ClusterIssuer (`pki_base_url` in `terraform/k8s/<ENV>/app-cluster-pki`).
 
 A certificate without that address can't be revoked in practice: no client knows where to look.
 
