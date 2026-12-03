@@ -1,8 +1,8 @@
 # lab: bastion host (kubectl, helm and k9s for every Kubernetes cluster).
-#   cd terraform/live/lab/bastion && terragrunt plan
+#   cd terraform/live/lab/mgmt && terragrunt plan
 #
 # Sizing: terraform/_envcommon/roles/bastion.hcl. Every field: terraform/modules/proxmox-vm/variables.tf.
-# Applying writes ansible/inventories/lab/terraform_bastion.yml.
+# Applying writes ansible/inventories/lab/terraform_mgmt.yml.
 
 include "root" {
   path = find_in_parent_folders("root.hcl")

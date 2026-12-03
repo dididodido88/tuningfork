@@ -267,7 +267,33 @@ ansible -i inventories/lab k8s_bastions -b -m ansible.builtin.shell \
 **Stop here and paste the output** if `ExecStart` isn't `dockerd -H fd:// ...` or the socket isn't
 `/run/docker.sock` with `SocketGroup=docker`: the drop-in would need a different approach.
 
-### 3. Install, then a second run
+### 3. The containerd disk (Terraform, then the filesystems play)
+
+The bastion profile (`terraform/_envcommon/roles/bastion.hcl`, every environment) now has a third
+data disk, 100 GB xfs at `/var/lib/containerd`, as on the registry: with Docker's containerd image
+store, images and their layers live there instead of filling `/var`. The plan must show only the
+new disk (scsi3) added in place, not a replaced VM:
+
+```sh
+cd /srv/tuningfork/terraform/live/lab/mgmt
+terragrunt plan -no-color 2>&1 | grep -E "^ *[-+~]|# |Plan:|forces replacement"
+terragrunt apply
+cd /srv/tuningfork/ansible
+grep -B3 /var/lib/containerd inventories/lab/terraform_mgmt.yml
+ansible -i inventories/lab k8s_bastions -b -m ansible.builtin.shell -a "lsblk -o NAME,SIZE,TYPE,MOUNTPOINT"
+```
+
+If Docker is already installed on mgmt, stop it first so nothing writes there while the role
+copies the directory onto the new disk (the next step starts it again):
+`ansible -i inventories/lab k8s_bastions -b -m ansible.builtin.shell -a "systemctl stop docker docker.socket containerd"`.
+
+```sh
+ansible-playbook -i inventories/lab playbooks/filesystems.yml --limit k8s_bastions 2>&1 | tail -8
+ansible-playbook -i inventories/lab playbooks/filesystems.yml --limit k8s_bastions 2>&1 | tail -4   # changed=0
+ansible -i inventories/lab k8s_bastions -b -m ansible.builtin.shell -a "findmnt /var/lib/containerd; ls -Zd /var/lib/containerd"
+```
+
+### 4. Install, then a second run
 
 ```sh
 ansible-playbook -i inventories/lab playbooks/k8s_bastion.yml --tags docker 2>&1 | tail -25
@@ -276,7 +302,7 @@ ansible-playbook -i inventories/lab playbooks/k8s_bastion.yml 2>&1 | tail -6
 
 The first run installs Docker. The full second run must report `changed=0`.
 
-### 4. Check
+### 5. Check
 
 ```sh
 ansible -i inventories/lab k8s_bastions -b -m ansible.builtin.shell \
@@ -296,4 +322,4 @@ docker run --rm registry.lab.local/<project>/<image>:<tag> true && echo containe
 Expect the socket owned by `root:sg-lab-k8s-users` with mode 660, `net.ipv4.ip_forward = 1`,
 `Enforcing` and `running`.
 
-**Paste back:** steps 1 and 2 output, both recaps, and step 4's output.
+**Paste back:** steps 1 and 2 output, step 3's plan, lsblk and findmnt, the recaps, and step 5's output.
