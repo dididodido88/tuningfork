@@ -205,3 +205,27 @@ for f in *.json; do echo "== $f"; jq -c '.__inputs // [] | map({name, type, plug
 
 **Paste back:** the output of steps 1 to 4, and the two licences.
 
+
+---
+
+## 2026-12-02: idle shell timeout of 6 hours
+
+**Why:** you asked for a 6-hour SSH inactivity timeout. On the Rocky hosts that's the CIS idle
+shell timeout, `TMOUT` in `/etc/profile.d/tmout.sh` (15 minutes until now). It's now
+`rhel9cis_shell_session_timeout: 21600` in `ansible/playbooks/group_vars/rocky9.yml`, for every
+environment. Only that CIS control runs here, so this is quick. `TMOUT` is read-only in a shell,
+so sessions already open keep 15 minutes: log in again to get 6 hours.
+
+```sh
+cd /srv/tuningfork && git pull
+cd ansible
+yamllint . && ansible-lint && scripts/check-no-requirement-ids.sh
+ansible-playbook -i inventories/lab playbooks/cis_rhel9.yml --tags rule_5.4.3.2 2>&1 | tail -20
+ansible-playbook -i inventories/lab playbooks/cis_rhel9.yml --tags rule_5.4.3.2 2>&1 | tail -20
+ansible -i inventories/lab rocky9 -b -m ansible.builtin.command -a 'grep -h TMOUT= /etc/profile.d/tmout.sh'
+```
+
+The first run changes `tmout.sh` on each host; the second must report `changed=0`. Each host
+must show `TMOUT=21600`. In a new SSH session, `echo $TMOUT` shows `21600`.
+
+**Paste back:** both recaps and the grep output.

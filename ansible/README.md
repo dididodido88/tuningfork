@@ -91,7 +91,9 @@ Settings CIS still applies that change how people log in (not lockouts, but plan
 - `MaxAuthTries 4` (5.1.16): clients that try many keys fail. Use `IdentitiesOnly yes` client-side.
 - Crypto policy `NO-SHA1`, no CBC, no chacha20, no EtM for SSH (1.6.x): very old SSH clients can't connect.
 - `su` restricted to the empty `sugroup` (5.2.7): use `sudo` instead.
-- Idle shell timeout of 15 minutes (`TMOUT`, 5.4.3.2).
+- Idle shell timeout of 6 hours (`TMOUT`, 5.4.3.2; `rhel9cis_shell_session_timeout` in
+  `playbooks/group_vars/rocky9.yml`). The benchmark asks for at most 15 minutes, so a CIS scan
+  reports this control as failed: an accepted deviation.
 - Removing X11 server packages (2.1.x) ends graphical login on any host that has one.
 - When IPv6 stays enabled, router advertisements are ignored (3.3.11). Hosts that get their IPv6
   address from SLAAC lose it.

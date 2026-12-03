@@ -56,6 +56,12 @@ rhel9cis_force_user_maxdays: false
 rhel9cis_force_user_mindays: false
 rhel9cis_force_user_warnage: false
 
+# Idle shell timeout (5.4.3.2): TMOUT in /etc/profile.d/tmout.sh ends an idle login shell, SSH
+# included. The user chose 6 hours instead of the benchmark's 15 minutes (at most 900 seconds), so
+# a CIS scan reports this control as failed: an accepted deviation. sshd's ClientAliveInterval
+# and ClientAliveCountMax (5.1.9) only drop clients that stopped answering, not idle ones.
+rhel9cis_shell_session_timeout: 21600
+
 # faillock (5.3.3.1.3): root unlocks itself after rhel9cis_root_unlock_time
 # seconds instead of staying locked, so console break-glass access survives
 # failed attempts. Both options are accepted by CIS.
