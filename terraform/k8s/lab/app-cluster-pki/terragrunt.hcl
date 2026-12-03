@@ -39,10 +39,14 @@ inputs = {
   # serves and rebuilds daily (scripts/certificates/crl/).
   pki_base_url = "http://pki.lab.local"
 
-  # The same issuer under another name, for workloads that expect it (decided by the user,
-  # 2026-12-03): ClusterIssuer local-ca-issuer, signing with the same sub-CA, and the ClusterRole
+  # ClusterIssuer local-ca-issuer, for a workload that expects that name, on its own sub-CA
+  # app-cluster-local-ca (certificate_dir/app-cluster-local-ca/), made WITHOUT name constraints or
+  # key-usage limits (PERMITTED_DNS=none SUBCA_EKU=none): the workload's names are outside
+  # app-cluster-ca's permitted domains (decided by the user, 2026-12-03). Also the ClusterRole
   # cert-manager-referencer:local-ca-issuer, which the workload binds to its own ServiceAccount.
-  cluster_issuer_aliases = ["local-ca-issuer"]
+  extra_cluster_issuers = {
+    "local-ca-issuer" = "app-cluster-local-ca"
+  }
 
   # Defaults, shown for reference:
   #   kubeconfig_path      = "~/.kube/lab-app-cluster.yaml"

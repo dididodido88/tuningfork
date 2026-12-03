@@ -326,38 +326,77 @@ Expect the socket owned by `root:sg-lab-k8s-users` with mode 660, `net.ipv4.ip_f
 
 ---
 
-## 2026-12-03: ClusterIssuer `local-ca-issuer` on the app cluster
+## 2026-12-03: `local-ca-issuer` on its own sub-CA, without name constraints
 
-**Why:** your deployment looks for the ClusterIssuer `local-ca-issuer`. Instead of a self-signed
-CA in `root-secret`, it's a second ClusterIssuer on the existing sub-CA: the same spec and secret
-(`internal-ca-ca`, sub-CA `app-cluster-ca`) as `internal-ca`, which stays as it is. The unit also
-creates the ClusterRole `cert-manager-referencer:local-ca-issuer` (verb `reference` on that signer
-only). Nothing is bound to it: your deployment binds its own ServiceAccount. Set in
-`terraform/k8s/lab/app-cluster-pki` (`cluster_issuer_aliases`).
+**Why:** Postgres (`m-pgdb`) rejected Vault's client certificate (`remote error: tls: unknown
+certificate`). `local-ca-issuer` signed with `app-cluster-ca`, whose name constraints allow only
+`lab.local`, `cluster.local` and `svc`, and the workload's names fall outside them. Constraints are
+part of the sub-CA's certificate, so, as you decided, `local-ca-issuer` gets its own sub-CA,
+`app-cluster-local-ca`, made **without name constraints or a key-usage limit** (it still signs leaf
+certificates only). `internal-ca` keeps `app-cluster-ca` unchanged.
 
-### 1. Plan and apply
-
-The plan must add exactly 2 resources (the ClusterIssuer and the ClusterRole) and change nothing
-else:
+### 1. Make the sub-CA (maestro)
 
 ```sh
 cd /srv/tuningfork && git pull
-cd terraform/k8s/lab/app-cluster-pki
+cd scripts/certificates/subCA
+DOMAIN_NAME=lab.local SUBCA_NAME=app-cluster-local-ca PERMITTED_DNS=none SUBCA_EKU=none ./init-sub-ca.sh
+openssl x509 -in /srv/security/certificates/files/lab.local/app-cluster-local-ca/app-cluster-local-ca.crt -noout -text \
+  | grep -E 'Subject:|Issuer:|Not After|CA:TRUE|Name Constraints|Extended Key Usage'
+curl -sI http://pki.lab.local/crl/app-cluster-local-ca.crl | head -1
+```
+
+Type the root key's passphrase at the prompt. The script must end with its OK line saying "no name
+constraints; no key-usage limit". The grep must show `CA:TRUE, pathlen:0` and **no** Name
+Constraints or Extended Key Usage line. The CRL must answer `200`.
+
+### 2. Plan and apply
+
+The plan must add the secret `local-ca-issuer-ca` and update the ClusterIssuer `local-ca-issuer` in
+place (its `secretName` and the two addresses), and change nothing else: `internal-ca` and its
+secret must not appear.
+
+```sh
+cd /srv/tuningfork/terraform/k8s/lab/app-cluster-pki
 terragrunt plan -no-color 2>&1 | grep -E '^ *[-+~]|# |Plan:|No changes'
 terragrunt apply
 terragrunt plan -no-color 2>&1 | grep -E 'Plan:|No changes'
+kubectl --kubeconfig ~/.kube/lab-app-cluster.yaml get clusterissuer internal-ca local-ca-issuer \
+  -o custom-columns=NAME:.metadata.name,SECRET:.spec.ca.secretName,READY:.status.conditions[0].status
 ```
 
-### 2. Check
+### 3. Reissue the workload's certificates (mgmt, `$NS` set)
+
+cert-manager doesn't re-sign existing certificates when an issuer's CA changes. Deleting a
+certificate's secret makes it issue a new one at once:
 
 ```sh
-export KUBECONFIG=~/.kube/lab-app-cluster.yaml
-kubectl get clusterissuer internal-ca local-ca-issuer
-kubectl get clusterissuer local-ca-issuer -o jsonpath='{.spec.ca}{"\n"}'
-kubectl get clusterrole cert-manager-referencer:local-ca-issuer -o yaml | sed -n '/^rules:/,$p'
+kubectl -n "$NS" get certificate -o custom-columns=NAME:.metadata.name,SECRET:.spec.secretName,ISSUER:.spec.issuerRef.name
+kubectl -n "$NS" get certificate -o jsonpath='{range .items[?(@.spec.issuerRef.name=="local-ca-issuer")]}{.spec.secretName}{"\n"}{end}' \
+  | xargs -r kubectl -n "$NS" delete secret
+kubectl -n "$NS" wait certificate --all --for=condition=Ready --timeout=120s
 ```
 
-Both issuers must be `READY True`, and `local-ca-issuer` must name the secret `internal-ca-ca`
-and the `app-cluster-ca` revocation list.
+Then restart the workload's pods (Vault, `m-pgdb` and anything else mounting those secrets) the
+way your deployment does it, for example `kubectl -n "$NS" rollout restart deploy/<name>`.
 
-**Paste back:** the plan lines, the second plan, and step 2's output.
+### 4. Check
+
+```bash
+d=$(mktemp -d ~/certchk.XXXX)
+for s in $(kubectl -n "$NS" get certificate -o jsonpath='{.items[*].spec.secretName}'); do
+  echo "=== $s"
+  kubectl -n "$NS" get secret "$s" -o jsonpath='{.data.tls\.crt}' | base64 -d > "$d/tls.crt"
+  kubectl -n "$NS" get secret "$s" -o jsonpath='{.data.ca\.crt}'  | base64 -d > "$d/ca.crt"
+  openssl x509 -in "$d/tls.crt" -noout -subject -issuer -ext subjectAltName,extendedKeyUsage
+  openssl verify -CAfile "$d/ca.crt" -untrusted "$d/tls.crt" "$d/tls.crt"
+done
+rm -rf "$d"
+kubectl -n "$NS" logs deploy/m-vault --tail=20
+```
+
+Every certificate must say `OK` with issuer CN `app-cluster-local-ca ...`, and Vault must start
+without the TLS error.
+
+**Paste back:** the script's last lines and the grep (step 1), both plans and the issuers (step 2),
+and steps 3 and 4.

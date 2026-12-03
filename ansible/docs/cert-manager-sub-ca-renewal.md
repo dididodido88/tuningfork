@@ -16,8 +16,10 @@ and [the app-cluster-pki module](../../terraform/modules/app-cluster-pki/README.
   `cert-manager`, created by Terraform (`kubernetes_secret_v1.issuer_ca`). Its name comes from
   `cluster_issuer_name`. `issuer_ca_name` only chooses which folder on maestro its data is read
   from.
-- **The aliases follow.** Every name in `cluster_issuer_aliases` (lab: `local-ca-issuer`) is a
-  ClusterIssuer with the same spec and the same Secret, so the swap covers them too.
+- **Extra issuers have their own sub-CA.** Each entry of `extra_cluster_issuers` (lab:
+  `local-ca-issuer` => `app-cluster-local-ca`, Secret `local-ca-issuer-ca`) is renewed the same way:
+  make its new sub-CA with the same `PERMITTED_DNS` and `SUBCA_EKU` (lab: `none`), then point the
+  entry at it.
 - **So a new `issuer_ca_name` updates the Secret in place.** Terraform rewrites `tls.crt` and
   `tls.key`. The ClusterIssuer points at the same Secret. Only its revocation list and
   certificate addresses (`http://pki.<domain>/crl/<issuer_ca_name>.crl` and `/certs/...`) change
@@ -176,7 +178,7 @@ test certificate signed by the old sub-CA.
 
 ### 1. List the certificates
 
-This lists every Certificate that uses `internal-ca` or one of its aliases (lab: `local-ca-issuer`),
+This lists every Certificate that uses `internal-ca` or an extra issuer (lab: `local-ca-issuer`),
 with the sub-CA that signed what is in its Secret now. It includes those that cert-manager created
 from Ingress annotations. Other issuers are left out, such as the self-signed one the trust-manager
 chart uses for its webhook.

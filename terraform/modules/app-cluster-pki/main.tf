@@ -26,19 +26,26 @@ locals {
 
   issuer_enabled = var.issuer_ca_name != null
 
-  # The spec every ClusterIssuer of this module shares: the main one and its aliases sign with the
-  # same sub-CA secret. With pki_base_url, every certificate cert-manager issues names the sub-CA's
-  # revocation list and the sub-CA's own certificate, both served by maestro
-  # (scripts/certificates/crl/). Fields of cert-manager v1.21.3's ClusterIssuer (kubectl explain
-  # clusterissuer.spec.ca).
-  issuer_spec = {
-    ca = merge(
-      { secretName = "${var.cluster_issuer_name}-ca" },
-      var.pki_base_url == "" ? tomap({}) : tomap({
-        crlDistributionPoints  = ["${var.pki_base_url}/crl/${coalesce(var.issuer_ca_name, "-")}.crl"]
-        issuingCertificateURLs = ["${var.pki_base_url}/certs/${coalesce(var.issuer_ca_name, "-")}.crt"]
-      }),
-    )
+  # Every ClusterIssuer of this module and the sub-CA behind it: the main one (cluster_issuer_name,
+  # issuer_ca_name) and each of extra_cluster_issuers. Each signs with its own secret <name>-ca.
+  issuers = merge(
+    local.issuer_enabled ? { (var.cluster_issuer_name) = var.issuer_ca_name } : {},
+    var.extra_cluster_issuers,
+  )
+
+  # With pki_base_url, every certificate cert-manager issues names its sub-CA's revocation list and
+  # the sub-CA's own certificate, both served by maestro (scripts/certificates/crl/). Fields of
+  # cert-manager v1.21.3's ClusterIssuer (kubectl explain clusterissuer.spec.ca).
+  issuer_specs = {
+    for name, ca in local.issuers : name => {
+      ca = merge(
+        { secretName = "${name}-ca" },
+        var.pki_base_url == "" ? tomap({}) : tomap({
+          crlDistributionPoints  = ["${var.pki_base_url}/crl/${ca}.crl"]
+          issuingCertificateURLs = ["${var.pki_base_url}/certs/${ca}.crt"]
+        }),
+      )
+    }
   }
 }
 
@@ -80,33 +87,59 @@ resource "kubernetes_manifest" "cluster_issuer" {
     apiVersion = "cert-manager.io/v1"
     kind       = "ClusterIssuer"
     metadata   = { name = var.cluster_issuer_name }
-    spec       = local.issuer_spec
+    spec       = local.issuer_specs[var.cluster_issuer_name]
   }
 
   depends_on = [kubernetes_secret_v1.issuer_ca]
 }
 
-# Other names for the same issuer, for workloads that expect a given ClusterIssuer name (lab:
-# local-ca-issuer, decided by the user 2026-12-03 instead of renaming internal-ca, so the secret
-# and the renewal runbook stay as they are). Each signs with the same sub-CA secret.
+# --- Extra issuers, each on its own sub-CA (extra_cluster_issuers) ----------------------------
+# For workloads that expect a given ClusterIssuer name. Lab: local-ca-issuer on
+# app-cluster-local-ca, a sub-CA without name constraints or key-usage limits (decided by the user
+# 2026-12-03: the workload's names are outside app-cluster-ca's permitted domains). Same layout
+# as the main issuer: the secret <name>-ca holds the sub-CA's fullchain and key.
+resource "kubernetes_secret_v1" "extra_issuer_ca" {
+  for_each = var.extra_cluster_issuers
+
+  metadata {
+    name      = "${each.key}-ca"
+    namespace = local.cert_manager_namespace
+  }
+  type = "kubernetes.io/tls"
+  data = {
+    "tls.crt" = try(file("${var.certificate_dir}/${each.value}/${each.value}.fullchain.crt"), "")
+    "tls.key" = try(file("${var.certificate_dir}/${each.value}/${each.value}.key"), "")
+  }
+
+  lifecycle {
+    precondition {
+      condition = alltrue([
+        for f in ["fullchain.crt", "key"] : fileexists("${var.certificate_dir}/${each.value}/${each.value}.${f}")
+      ])
+      error_message = "The sub-CA's files aren't in certificate_dir/<sub-CA>/ for an entry of extra_cluster_issuers. Run scripts/certificates/subCA/init-sub-ca.sh first (SUBCA_NAME = the entry's value)."
+    }
+    ignore_changes = [metadata[0].annotations["field.cattle.io/projectId"]]
+  }
+}
+
 resource "kubernetes_manifest" "cluster_issuer_alias" {
-  for_each = local.issuer_enabled ? toset(var.cluster_issuer_aliases) : toset([])
+  for_each = var.extra_cluster_issuers
 
   manifest = {
     apiVersion = "cert-manager.io/v1"
     kind       = "ClusterIssuer"
     metadata   = { name = each.key }
-    spec       = local.issuer_spec
+    spec       = local.issuer_specs[each.key]
   }
 
-  depends_on = [kubernetes_secret_v1.issuer_ca]
+  depends_on = [kubernetes_secret_v1.extra_issuer_ca]
 }
 
-# A ClusterRole per alias that allows referencing only that issuer (verb reference on
+# A ClusterRole per extra issuer that allows referencing only that issuer (verb reference on
 # cert-manager.io signers, as the workload's documentation gives it). Nothing is bound here: the
 # workload that needs it binds its own ServiceAccount (user, 2026-12-03).
 resource "kubernetes_cluster_role_v1" "issuer_referencer" {
-  for_each = local.issuer_enabled ? toset(var.cluster_issuer_aliases) : toset([])
+  for_each = var.extra_cluster_issuers
 
   metadata {
     name = "cert-manager-referencer:${each.key}"

@@ -19,10 +19,12 @@ output "certificate_duration" {
   value       = var.certificate_duration
 }
 
-output "cluster_issuer_aliases" {
-  description = "Other ClusterIssuers signing with the same sub-CA, each with its referencer ClusterRole."
+output "extra_cluster_issuers" {
+  description = "Each extra ClusterIssuer: its sub-CA and its referencer ClusterRole."
   value = {
-    for name, issuer in kubernetes_manifest.cluster_issuer_alias :
-    name => kubernetes_cluster_role_v1.issuer_referencer[name].metadata[0].name
+    for name, ca in var.extra_cluster_issuers : name => {
+      sub_ca       = ca
+      cluster_role = kubernetes_cluster_role_v1.issuer_referencer[name].metadata[0].name
+    }
   }
 }

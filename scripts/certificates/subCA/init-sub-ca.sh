@@ -4,8 +4,9 @@
 # for cert-manager's CA ClusterIssuer on a Kubernetes cluster.
 #
 # The root's key never leaves maestro: the cluster gets this sub-CA instead. The sub-CA can sign
-# only leaf certificates (pathlen 0), only for the permitted DNS domains (name constraints), and
-# only for server and client authentication (extended key usage). If it leaks, only the sub-CA
+# only leaf certificates (pathlen 0), by default only for the permitted DNS domains (name
+# constraints) and only for server and client authentication (extended key usage); PERMITTED_DNS=none
+# and SUBCA_EKU=none drop those two limits. If it leaks, only the sub-CA
 # is replaced; the root and every host certificate stay valid.
 #
 # Reads (created by rootCA/init-root.ca.sh):
@@ -40,6 +41,10 @@
 #                   carries <CRL_BASE_URL>/crl/root.crl, so the root can revoke it; empty: no address
 #   PERMITTED_DNS   comma-separated DNS domains the sub-CA may issue for (each covers its
 #                   subdomains), default "<DOMAIN_NAME>,cluster.local,svc"
+#                   none: no name constraints at all (e.g. app-cluster-local-ca, the sub-CA of
+#                   ClusterIssuer local-ca-issuer, user decision 2026-12-03): it can sign any name
+#   SUBCA_EKU       extended key usage the sub-CA allows, default "serverAuth, clientAuth";
+#                   none: no extendedKeyUsage extension, so certificates for any purpose validate
 #   CA_PASSPHRASE   the root key's passphrase (passed to openssl as env:, never on the command
 #                   line); or CA_PASS_FILE, a file holding it; otherwise you are prompted once
 #   CERT_BASE_DIR, CA_DIR, CA_CONF, CA_KEY, CA_CERT   relocate the paths above
@@ -65,6 +70,7 @@ SUBCA_NAME="${SUBCA_NAME:-app-cluster-ca}"
 SUBCA_CN="${SUBCA_CN:-${SUBCA_NAME} cert-manager issuing CA}"
 SUBCA_DAYS="${SUBCA_DAYS:-3650}"
 PERMITTED_DNS="${PERMITTED_DNS:-${DOMAIN_NAME},cluster.local,svc}"
+SUBCA_EKU="${SUBCA_EKU:-serverAuth, clientAuth}"
 CRL_BASE_URL="${CRL_BASE_URL-http://pki.${DOMAIN_NAME}}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKI_CRL="${SCRIPT_DIR}/../crl/pki-crl.sh"
@@ -196,8 +202,14 @@ check_inputs() {
     fi
 
     PERMITTED=()
+    NAME_CONSTRAINED=1
     local -a items
-    IFS=',' read -r -a items <<< "$PERMITTED_DNS"
+    if [[ "$PERMITTED_DNS" == "none" ]]; then
+        NAME_CONSTRAINED=0
+        items=()
+    else
+        IFS=',' read -r -a items <<< "$PERMITTED_DNS"
+    fi
     for d in "${items[@]}"; do
         d="$(trim "$d")"
         [[ -z "$d" ]] && continue
@@ -208,8 +220,13 @@ check_inputs() {
             ok=1
         fi
     done
-    if (( ${#PERMITTED[@]} == 0 )); then
-        log_error "PERMITTED_DNS lists no domain; the sub-CA must be name-constrained"
+    if (( NAME_CONSTRAINED )) && (( ${#PERMITTED[@]} == 0 )); then
+        log_error "PERMITTED_DNS lists no domain; set the domains, or none for no name constraints"
+        ok=1
+    fi
+    local eku_re='^[A-Za-z]+(, *[A-Za-z]+)*$'
+    if [[ "$SUBCA_EKU" != "none" && ! "$SUBCA_EKU" =~ $eku_re ]]; then
+        log_error "SUBCA_EKU is not none or a comma-separated list of usages (e.g. serverAuth, clientAuth): $SUBCA_EKU"
         ok=1
     fi
     # Written into an OpenSSL config: a plain http(s) URL only.
@@ -310,7 +327,8 @@ main() {
     log_info "OpenSSL         : $(openssl version)"
 
     check_inputs || exit 2
-    log_info "Permitted DNS   : ${PERMITTED[*]}"
+    log_info "Permitted DNS   : $( (( NAME_CONSTRAINED )) && echo "${PERMITTED[*]}" || echo "any (no name constraints)")"
+    log_info "Key usage (EKU) : ${SUBCA_EKU/#none/any (no extendedKeyUsage)}"
 
     if [[ ! -d "$CA_DIR" ]]; then
         log_error "Root CA folder not found: $CA_DIR"
@@ -403,8 +421,8 @@ main() {
         echo "authorityKeyIdentifier = keyid:always,issuer"
         echo "basicConstraints       = critical, CA:true, pathlen:0"
         echo "keyUsage               = critical, digitalSignature, cRLSign, keyCertSign"
-        echo "extendedKeyUsage       = serverAuth, clientAuth"
-        echo "nameConstraints        = ${nc}"
+        [[ "$SUBCA_EKU" != "none" ]] && echo "extendedKeyUsage       = ${SUBCA_EKU}"
+        (( NAME_CONSTRAINED )) && echo "nameConstraints        = ${nc}"
         # The root's CRL, so the root can revoke this sub-CA.
         [[ -n "$CRL_BASE_URL" ]] && echo "crlDistributionPoints  = URI:${CRL_BASE_URL}/crl/root.crl"
     } > "$ext"
@@ -458,8 +476,20 @@ main() {
         log_error "Basic constraints are not CA:TRUE, pathlen:0"
         failed=1
     fi
-    if ! grep -q "X509v3 Name Constraints: critical" <<< "$text"; then
+    if (( NAME_CONSTRAINED )) && ! grep -q "X509v3 Name Constraints: critical" <<< "$text"; then
         log_error "Name constraints are missing or not critical"
+        failed=1
+    fi
+    if (( ! NAME_CONSTRAINED )) && grep -q "X509v3 Name Constraints" <<< "$text"; then
+        log_error "Name constraints are present, but PERMITTED_DNS is none"
+        failed=1
+    fi
+    if [[ "$SUBCA_EKU" == "none" ]] && grep -q "X509v3 Extended Key Usage" <<< "$text"; then
+        log_error "Extended key usage is present, but SUBCA_EKU is none"
+        failed=1
+    fi
+    if [[ "$SUBCA_EKU" != "none" ]] && ! grep -q "X509v3 Extended Key Usage" <<< "$text"; then
+        log_error "Extended key usage is missing"
         failed=1
     fi
     for d in "${PERMITTED[@]}"; do
@@ -476,7 +506,7 @@ main() {
         log_error "Checks failed; nothing was installed (the root's database records the issuance)."
         exit 1
     fi
-    log_ok "Key matches; chains to the root; CA:TRUE, pathlen:0; name constraints in place"
+    log_ok "Key matches; chains to the root; CA:TRUE, pathlen:0; $( (( NAME_CONSTRAINED )) && echo "name constraints in place" || echo "no name constraints"); $( [[ "$SUBCA_EKU" == "none" ]] && echo "no key-usage limit" || echo "key usage $SUBCA_EKU")"
 
     # ---- Install the files (never overwrite) -----------------------------------
     if ! { openssl x509 -in "$crt"; openssl x509 -in "$CA_CERT"; } > "$chain" 2>/dev/null; then
@@ -554,7 +584,8 @@ main() {
     echo "  Subject   : C=${c}, ST=${st}, O=${o}, CN=${SUBCA_CN}"
     echo "  Serial    : ${serial}"
     echo "  Expires   : ${not_after}"
-    echo "  Permitted : ${PERMITTED[*]}"
+    echo "  Permitted : $( (( NAME_CONSTRAINED )) && echo "${PERMITTED[*]}" || echo "any name (no name constraints)")"
+    echo "  Usage     : ${SUBCA_EKU/#none/any purpose (no extendedKeyUsage)}"
     echo "  Key       : ${OUT_KEY} (0600, unencrypted)"
     echo "  Cert      : ${OUT_CRT}"
     echo "  Chain     : ${OUT_CHAIN} (sub-CA + root)"

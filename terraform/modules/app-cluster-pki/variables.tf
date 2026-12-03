@@ -43,10 +43,10 @@ variable "cluster_issuer_name" {
   default     = "internal-ca"
 }
 
-variable "cluster_issuer_aliases" {
-  description = "Other names for the same ClusterIssuer, for workloads that expect a given name. Each is a ClusterIssuer with the same spec and sub-CA secret, plus a ClusterRole cert-manager-referencer:<name> allowing the verb reference on that signer only (nothing is bound to it). Needs issuer_ca_name."
-  type        = list(string)
-  default     = []
+variable "extra_cluster_issuers" {
+  description = "More ClusterIssuers of type CA, for workloads that expect a given name: issuer name => sub-CA (its folder under certificate_dir, made by scripts/certificates/subCA/init-sub-ca.sh with that SUBCA_NAME). Each gets its own secret <name>-ca in the cert-manager namespace, its sub-CA's revocation list and certificate addresses, and a ClusterRole cert-manager-referencer:<name> allowing the verb reference on that signer only (nothing is bound to it). Names must differ from cluster_issuer_name."
+  type        = map(string)
+  default     = {}
 }
 
 variable "trust_bundle_name" {

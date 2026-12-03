@@ -55,7 +55,8 @@ every certificate it signs must match it.
 /srv/security/certificates/files/<DOMAIN_NAME>/
 ├── ca/                      root CA (key in private/, never leaves maestro; crlnumber, crl/root.crl.pem)
 ├── <host>/                  one folder per host certificate
-└── app-cluster-ca/          cert-manager sub-CA of the application cluster (db/: its revocations)
+├── app-cluster-ca/          cert-manager sub-CA of the application cluster (db/: its revocations)
+└── app-cluster-local-ca/    lab: unconstrained sub-CA of ClusterIssuer local-ca-issuer
 /srv/security/certificates/files/csr/   CSRs waiting to be signed
 /srv/pki/<DOMAIN_NAME>/                 served by nginx as http://pki.<DOMAIN_NAME>/ (public files only)
 ├── crl/root.crl, crl/<sub-CA>.crl      revocation lists (DER)
@@ -81,8 +82,20 @@ DOMAIN_NAME=lab.local scripts/certificates/subCA/init-sub-ca.sh      # prompts f
 ```
 
 Settings: `SUBCA_NAME` (default `app-cluster-ca`), `SUBCA_CN`, `SUBCA_DAYS` (default 3650,
-10 years, capped at the root's expiry) and `PERMITTED_DNS`. The header of the script lists them
-all. The subject's C, ST and O are copied from the root, as the root's `policy_strict` requires.
+10 years, capped at the root's expiry), `PERMITTED_DNS` and `SUBCA_EKU`. The header of the script
+lists them all. The subject's C, ST and O are copied from the root, as the root's `policy_strict`
+requires.
+
+**A sub-CA without limits.** `PERMITTED_DNS=none` and `SUBCA_EKU=none` drop the name constraints
+and the key-usage limit; `pathlen:0` always stays. The lab's `app-cluster-local-ca`, behind the
+ClusterIssuer `local-ca-issuer`, is made that way (user decision, 2026-12-03), because a workload
+there needs certificates for names outside the permitted domains. If its key leaks, it can sign for
+any name and any purpose until the root revokes it.
+
+```sh
+DOMAIN_NAME=lab.local SUBCA_NAME=app-cluster-local-ca PERMITTED_DNS=none SUBCA_EKU=none \
+  scripts/certificates/subCA/init-sub-ca.sh
+```
 
 - **The key is unencrypted**, because cert-manager reads it from a Kubernetes Secret, and the
   Terraform unit that creates that Secret keeps a copy in its local state. Keep both as

@@ -24,13 +24,14 @@ copies to the control node (`~/.kube/<ENV>-app-cluster.yaml`). Nothing is typed 
 |---|---|
 | `kubernetes_secret_v1.issuer_ca` | The cluster's sub-CA (`<issuer_ca_name>`: sub-CA + root, and its key) as `internal-ca-ca` in `cert-manager` |
 | `kubernetes_manifest.cluster_issuer` | ClusterIssuer `internal-ca`, type CA, signing with that sub-CA; with `pki_base_url`, it writes the sub-CA's revocation list and certificate addresses into every certificate |
-| `kubernetes_manifest.cluster_issuer_alias` | One ClusterIssuer per name in `cluster_issuer_aliases` (lab: `local-ca-issuer`), with the same spec: the same sub-CA secret, revocation list and addresses. For workloads that expect a given issuer name |
-| `kubernetes_cluster_role_v1.issuer_referencer` | Per alias, the ClusterRole `cert-manager-referencer:<name>`: verb `reference` on the `cert-manager.io` signer `<name>` only. Nothing is bound to it; the workload binds its own ServiceAccount |
+| `kubernetes_secret_v1.extra_issuer_ca` | Per entry of `extra_cluster_issuers` (issuer name => sub-CA), that sub-CA as `<name>-ca` in `cert-manager`. Lab: `local-ca-issuer-ca` from `app-cluster-local-ca`, a sub-CA without name constraints or key-usage limits |
+| `kubernetes_manifest.cluster_issuer_alias` | Per entry, ClusterIssuer `<name>`, type CA, signing with its own secret and naming its own sub-CA's revocation list and certificate address. For workloads that expect a given issuer name |
+| `kubernetes_cluster_role_v1.issuer_referencer` | Per entry, the ClusterRole `cert-manager-referencer:<name>`: verb `reference` on the `cert-manager.io` signer `<name>` only. Nothing is bound to it; the workload binds its own ServiceAccount |
 | `kubernetes_config_map_v1.root_ca` | The internal root CA (public certificate), the bundle's source, in `cert-manager` |
 | `kubernetes_manifest.trust_bundle` | trust-manager Bundle `internal-ca-bundle`: the root CA as ConfigMap `internal-ca-bundle` (key `ca.crt`) in every namespace |
 
-The issuer and its aliases are left out while `issuer_ca_name` is null, the bundle while
-`trust_bundle_enabled` is false.
+The main issuer is left out while `issuer_ca_name` is null, the bundle while
+`trust_bundle_enabled` is false. The extra issuers don't depend on either.
 
 ## Certificates and trust
 
@@ -115,5 +116,5 @@ Traefik's key in rancher-config. Keep `terraform/state/` as protected as the vau
 
 ## Outputs
 
-`cluster_issuer`, `cluster_issuer_aliases` (each alias and its ClusterRole), `issuer_crl_url`, `trust_bundle`
+`cluster_issuer`, `extra_cluster_issuers` (each one's sub-CA and ClusterRole), `issuer_crl_url`, `trust_bundle`
 (name and key) and `certificate_duration`.
