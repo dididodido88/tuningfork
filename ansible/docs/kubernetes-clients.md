@@ -122,6 +122,9 @@ the AD group and give it a `gidNumber` (docs/active-directory.md, sections 3–4
   Every shared cluster then shows up in `kubectl config get-contexts`. Credentials and the current context are
   written to the user's own `~/.kube/config` (mode 700 directory).
 - a short usage note at login (`/etc/motd.d/k8s-bastion`)
+- Docker CE, for building, pulling and pushing images to Harbor. Members of `k8s_bastion_docker_group` run
+  `docker` without sudo, which gives them root on the bastion; everyone else uses `sudo docker`. Log in to Harbor
+  with `docker login registry.<domain>`.
 
 ### Shared cluster definitions
 

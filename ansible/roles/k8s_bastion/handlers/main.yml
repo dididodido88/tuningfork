@@ -1,0 +1,15 @@
+---
+# Handlers run in this order: the socket first, then docker, which needs the socket.
+- name: Bastion | Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Bastion | Restart docker.socket
+  ansible.builtin.systemd:
+    name: docker.socket
+    state: restarted
+
+- name: Bastion | Restart docker
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted

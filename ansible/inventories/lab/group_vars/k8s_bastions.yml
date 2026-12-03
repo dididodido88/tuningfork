@@ -7,6 +7,10 @@
 sssd_ad_extra_ssh_groups:
   - sg-lab-k8s-users
 
+# Docker CE: members of this AD group use Docker without sudo (root-equivalent on the bastion).
+# It needs a gidNumber. Empty: only root (sudo docker ...). roles/k8s_bastion/defaults/main.yml.
+k8s_bastion_docker_group: sg-lab-k8s-users
+
 # Tools from {{ env_repo_base_url }}/kubernetes/<name>/<version>/<archive>, or from
 # <mirror_dir>/<archive> when an entry sets mirror_dir (helm lives under /repo/helm/<version>/).
 # checksum: sha256 of the archive, from the upstream checksum file next to it on the mirror.

@@ -26,7 +26,12 @@ without credentials, and sets up the login environment.
 6. Writes `/etc/profile.d/k8s-bastion.sh`, which sets `KUBECONFIG` to the user's own
    `~/.kube/config` plus every shared cluster file, and adds the alias `k` for `kubectl`.
 7. Writes usage notes shown at login (`/etc/motd.d/k8s-bastion`).
-8. Mounts every export of the NAS host (`nas_server_exports` of the first host in `nas_servers`) at
+8. Installs Docker CE from the mirror's `docker-ce-stable` repository (with buildx and Compose), with
+   log rotation in `/etc/docker/daemon.json` and IP forwarding on (`/etc/sysctl.d/90-docker.conf`;
+   CIS 3.3.1 is off for `k8s_bastions`). The socket `/run/docker.sock` is given the AD group
+   `k8s_bastion_docker_group` by its numeric GID (a `docker.socket` drop-in), so its members use
+   Docker without sudo. That access is equivalent to root on the bastion.
+9. Mounts every export of the NAS host (`nas_server_exports` of the first host in `nas_servers`) at
    `<k8s_bastion_nas_mount_root>/<name>`, e.g. `/mnt/nas/pvcdata`, over NFS 4.2, for troubleshooting.
    The NAS gives the bastion `no_root_squash`, so root can fix files on any export.
 
@@ -63,6 +68,10 @@ Optional:
 | `k8s_bastion_packages` | `[bash-completion, git, vim-enhanced, tmux]` | OS packages for interactive work. |
 | `k8s_bastion_clusters` | `[]` | Shared cluster definitions. Each has `name`, `server`, and optional `ca_file` (default: the system CA bundle) and `namespace` (default: `default`). |
 | `k8s_bastion_clusters_dir` | `/etc/kubernetes/clusters` | Where the shared cluster files are written. |
+| `k8s_bastion_docker_enabled` | `true` | Install Docker CE (tag `docker`). |
+| `k8s_bastion_docker_packages` | docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin | Packages from `docker-ce-stable`. |
+| `k8s_bastion_docker_log_max_size` / `_max_file` | `50m` / `5` | Container log rotation (json-file). |
+| `k8s_bastion_docker_group` | `""` | AD group (with a gidNumber) given the Docker socket. Empty: only root uses Docker. |
 | `k8s_bastion_nas_mounts_enabled` | `true` | Mount the NAS exports. |
 | `k8s_bastion_nas_host` | first host in `nas_servers` | The NAS. Its `nas_server_exports` lists what is mounted. |
 | `k8s_bastion_nas_mount_root` | `/mnt/nas` | Each export is mounted at `<this>/<last part of its path>`. |

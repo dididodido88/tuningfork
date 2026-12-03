@@ -173,7 +173,13 @@
     mode: "0644"
   tags: [k8s_bastion]
 
-# --- NAS exports (k8s_bastion_nas_*) --------------------------------------------------------
+# --- Docker CE (k8s_bastion_docker_*) ----------------------------------------------------------
+- name: Bastion | Docker CE
+  ansible.builtin.import_tasks: docker.yml
+  when: k8s_bastion_docker_enabled | bool
+  tags: [k8s_bastion, docker]
+
+# --- NAS exports (k8s_bastion_nas_*)--------------------------------------------------------
 # Every export of the NAS host, read from its own nas_server_exports so a new export appears here
 # without a second list.
 - name: Bastion | Note that no NAS host is in the inventory

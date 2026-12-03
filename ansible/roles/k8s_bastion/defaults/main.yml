@@ -52,6 +52,28 @@ k8s_bastion_packages: [bash-completion, git, vim-enhanced, tmux]
 k8s_bastion_clusters: []
 k8s_bastion_clusters_dir: /etc/kubernetes/clusters
 
+# --- Docker CE -------------------------------------------------------------------------------
+# Docker CE from the mirror's docker-ce-stable repository (roles/repositories), for building,
+# pulling, tagging and pushing images to Harbor. The internal CA in the system trust store
+# covers Harbor's certificate. IP forwarding is on (/etc/sysctl.d/90-docker.conf) so containers
+# on Docker's bridge network reach other hosts; CIS 3.3.1 is off for k8s_bastions
+# (playbooks/group_vars/k8s_bastions.yml). firewalld stays on.
+k8s_bastion_docker_enabled: true
+k8s_bastion_docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+k8s_bastion_docker_log_max_size: 50m
+k8s_bastion_docker_log_max_file: 5
+# AD group whose members may use Docker without sudo. Docker's socket /run/docker.sock is given
+# this group: access to it is equivalent to root on the bastion. The group needs a gidNumber
+# (docs/active-directory.md); the play resolves it through sssd and writes the numeric GID into
+# a docker.socket drop-in, so the socket doesn't wait for sssd at boot. Empty: the socket keeps
+# the local group docker, which has no members, so only root (sudo docker ...) uses Docker.
+k8s_bastion_docker_group: ""
+
 # --- NAS exports, mounted for troubleshooting ----------------------------------------------
 # The bastion mounts every export of the NAS host (nas_server_exports of the first host in group
 # nas_servers) at <k8s_bastion_nas_mount_root>/<last part of the export path>, e.g.

@@ -1,0 +1,7 @@
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "{{ k8s_bastion_docker_log_max_size }}",
+    "max-file": "{{ k8s_bastion_docker_log_max_file }}"
+  }
+}

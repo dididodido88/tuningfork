@@ -229,3 +229,71 @@ The first run changes `tmout.sh` on each host; the second must report `changed=0
 must show `TMOUT=21600`. In a new SSH session, `echo $TMOUT` shows `21600`.
 
 **Paste back:** both recaps and the grep output.
+
+---
+
+## 2026-12-02: Docker CE on the k8s bastion (mgmt)
+
+**Why:** you asked for Docker CE on the `k8s_bastions` hosts, with the AD group of the bastion's
+Kubernetes users using it without sudo, and IP forwarding on. The `k8s_bastion` role now installs
+docker-ce, docker-ce-cli, containerd.io, buildx and Compose from the mirror's `docker-ce-stable`
+repository, as Harbor does. It gives the socket `/run/docker.sock` to `k8s_bastion_docker_group`
+(lab: `sg-lab-k8s-users`) with a `docker.socket` drop-in holding the group's numeric GID, because
+systemd sets up the socket early in boot, before sssd can answer a group name. CIS 3.3.1 is off for
+`k8s_bastions` and `/etc/sysctl.d/90-docker.conf` sets forwarding to 1.
+
+### 1. Pull, lint, syntax check
+
+```sh
+cd /srv/tuningfork && git pull
+cd ansible
+yamllint . && ansible-lint && scripts/check-no-requirement-ids.sh
+ansible-playbook -i inventories/lab playbooks/k8s_bastion.yml --syntax-check
+```
+
+### 2. Check what the drop-in relies on (read-only)
+
+The drop-in only works if Docker's service takes its socket from `docker.socket` (`-H fd://`), as
+on Harbor's host, which runs the same packages. And the mirror must have buildx and Compose, and
+the AD group must resolve with a GID on mgmt.
+
+```sh
+ansible -i inventories/lab registry_servers -b -m ansible.builtin.shell \
+  -a 'rpm -q docker-ce; systemctl cat docker.socket docker.service | grep -E "^# /|ListenStream|SocketGroup|SocketMode|^ExecStart|Requires|BindsTo"'
+ansible -i inventories/lab k8s_bastions -b -m ansible.builtin.shell \
+  -a 'dnf -q --repo docker-ce-stable list --available docker-ce docker-buildx-plugin docker-compose-plugin containerd.io | tail -n +2 | sort -V | tail -8; getent group sg-lab-k8s-users | cut -d: -f1,3'
+```
+
+**Stop here and paste the output** if `ExecStart` isn't `dockerd -H fd:// ...` or the socket isn't
+`/run/docker.sock` with `SocketGroup=docker`: the drop-in would need a different approach.
+
+### 3. Install, then a second run
+
+```sh
+ansible-playbook -i inventories/lab playbooks/k8s_bastion.yml --tags docker 2>&1 | tail -25
+ansible-playbook -i inventories/lab playbooks/k8s_bastion.yml 2>&1 | tail -6
+```
+
+The first run installs Docker. The full second run must report `changed=0`.
+
+### 4. Check
+
+```sh
+ansible -i inventories/lab k8s_bastions -b -m ansible.builtin.shell \
+  -a 'rpm -q docker-ce docker-buildx-plugin docker-compose-plugin; systemctl is-active docker; stat -c "%U:%G %a %n" /run/docker.sock; sysctl net.ipv4.ip_forward; getenforce; firewall-cmd --state'
+```
+
+Then, as a member of `sg-lab-k8s-users`, log in to mgmt with a new SSH session (the group is read
+at login) and pull through Harbor without sudo:
+
+```sh
+id | tr ',' '\n' | grep -i k8s-users
+docker login registry.lab.local
+docker pull registry.lab.local/<project>/<image>:<tag>
+docker run --rm registry.lab.local/<project>/<image>:<tag> true && echo container-ok
+```
+
+Expect the socket owned by `root:sg-lab-k8s-users` with mode 660, `net.ipv4.ip_forward = 1`,
+`Enforcing` and `running`.
+
+**Paste back:** steps 1 and 2 output, both recaps, and step 4's output.

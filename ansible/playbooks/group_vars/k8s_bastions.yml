@@ -1,0 +1,7 @@
+---
+# Kubernetes bastion hosts run Docker CE (roles/k8s_bastion, k8s_bastion_docker_*). CIS 3.3.1
+# sets net.ipv4.ip_forward = 0, which cuts containers on Docker's bridge network off from other
+# hosts (Harbor during docker build, for example). Keep forwarding on these hosts, whatever an
+# environment sets for rocky9; the k8s_bastion role sets it to 1 in /etc/sysctl.d/90-docker.conf.
+# firewalld stays on.
+rhel9cis_rule_3_3_1: false

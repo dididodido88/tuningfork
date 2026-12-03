@@ -1,0 +1,86 @@
+---
+# Docker CE (k8s_bastion_docker_*): packages, daemon.json, IP forwarding, and the socket's group.
+- name: Bastion | Install Docker CE
+  ansible.builtin.dnf:
+    name: "{{ k8s_bastion_docker_packages }}"
+    state: present
+
+- name: Bastion | Create the Docker config directory
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Bastion | Configure the Docker daemon
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Bastion | Restart docker
+
+# CIS 3.3.1 is off for k8s_bastions (playbooks/group_vars/k8s_bastions.yml). This file is read
+# after CIS's 60-netipv4_sysctl.conf, so it wins on hosts CIS hardened earlier.
+- name: Bastion | Allow IP forwarding for Docker's bridge network
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_file: /etc/sysctl.d/90-docker.conf
+    sysctl_set: true
+    state: present
+
+# --- Socket group (k8s_bastion_docker_group) ---------------------------------------------------
+- name: Bastion | Look up the Docker users' AD group
+  ansible.builtin.getent:
+    database: group
+    key: "{{ k8s_bastion_docker_group }}"
+  when: k8s_bastion_docker_group | length > 0
+
+- name: Bastion | Create the docker.socket drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.socket.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: k8s_bastion_docker_group | length > 0
+
+# The numeric GID: systemd sets up sockets early in boot, before sssd can answer a group name.
+- name: Bastion | Give the Docker socket to the AD group
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/k8s_bastion, k8s_bastion_docker_group).
+      # {{ k8s_bastion_docker_group }}: members use Docker without sudo, which is root-equivalent.
+      [Socket]
+      SocketGroup={{ ansible_facts.getent_group[k8s_bastion_docker_group][1] }}
+    dest: /etc/systemd/system/docker.socket.d/socket-group.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: k8s_bastion_docker_group | length > 0
+  notify:
+    - Bastion | Reload systemd
+    - Bastion | Restart docker.socket
+    - Bastion | Restart docker
+
+- name: Bastion | Remove the Docker socket group drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.socket.d/socket-group.conf
+    state: absent
+  when: k8s_bastion_docker_group | length == 0
+  notify:
+    - Bastion | Reload systemd
+    - Bastion | Restart docker.socket
+    - Bastion | Restart docker
+
+- name: Bastion | Apply Docker changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Bastion | Start Docker
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
