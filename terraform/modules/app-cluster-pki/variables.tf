@@ -43,6 +43,12 @@ variable "cluster_issuer_name" {
   default     = "internal-ca"
 }
 
+variable "cluster_issuer_aliases" {
+  description = "Other names for the same ClusterIssuer, for workloads that expect a given name. Each is a ClusterIssuer with the same spec and sub-CA secret, plus a ClusterRole cert-manager-referencer:<name> allowing the verb reference on that signer only (nothing is bound to it). Needs issuer_ca_name."
+  type        = list(string)
+  default     = []
+}
+
 variable "trust_bundle_name" {
   description = "Name of trust-manager's Bundle, and of the ConfigMap it writes into every namespace with the internal root CA. Its source ConfigMap is <name>-source in the cert-manager namespace."
   type        = string

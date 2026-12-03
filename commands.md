@@ -323,3 +323,41 @@ Expect the socket owned by `root:sg-lab-k8s-users` with mode 660, `net.ipv4.ip_f
 `Enforcing` and `running`.
 
 **Paste back:** steps 1 and 2 output, step 3's plan, lsblk and findmnt, the recaps, and step 5's output.
+
+---
+
+## 2026-12-03: ClusterIssuer `local-ca-issuer` on the app cluster
+
+**Why:** your deployment looks for the ClusterIssuer `local-ca-issuer`. Instead of a self-signed
+CA in `root-secret`, it's a second ClusterIssuer on the existing sub-CA: the same spec and secret
+(`internal-ca-ca`, sub-CA `app-cluster-ca`) as `internal-ca`, which stays as it is. The unit also
+creates the ClusterRole `cert-manager-referencer:local-ca-issuer` (verb `reference` on that signer
+only). Nothing is bound to it: your deployment binds its own ServiceAccount. Set in
+`terraform/k8s/lab/app-cluster-pki` (`cluster_issuer_aliases`).
+
+### 1. Plan and apply
+
+The plan must add exactly 2 resources (the ClusterIssuer and the ClusterRole) and change nothing
+else:
+
+```sh
+cd /srv/tuningfork && git pull
+cd terraform/k8s/lab/app-cluster-pki
+terragrunt plan -no-color 2>&1 | grep -E '^ *[-+~]|# |Plan:|No changes'
+terragrunt apply
+terragrunt plan -no-color 2>&1 | grep -E 'Plan:|No changes'
+```
+
+### 2. Check
+
+```sh
+export KUBECONFIG=~/.kube/lab-app-cluster.yaml
+kubectl get clusterissuer internal-ca local-ca-issuer
+kubectl get clusterissuer local-ca-issuer -o jsonpath='{.spec.ca}{"\n"}'
+kubectl get clusterrole cert-manager-referencer:local-ca-issuer -o yaml | sed -n '/^rules:/,$p'
+```
+
+Both issuers must be `READY True`, and `local-ca-issuer` must name the secret `internal-ca-ca`
+and the `app-cluster-ca` revocation list.
+
+**Paste back:** the plan lines, the second plan, and step 2's output.

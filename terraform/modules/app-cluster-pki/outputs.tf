@@ -18,3 +18,11 @@ output "certificate_duration" {
   description = "Lifetime every Certificate on this cluster sets in spec.duration (and every Ingress in cert-manager.io/duration)."
   value       = var.certificate_duration
 }
+
+output "cluster_issuer_aliases" {
+  description = "Other ClusterIssuers signing with the same sub-CA, each with its referencer ClusterRole."
+  value = {
+    for name, issuer in kubernetes_manifest.cluster_issuer_alias :
+    name => kubernetes_cluster_role_v1.issuer_referencer[name].metadata[0].name
+  }
+}

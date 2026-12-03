@@ -16,6 +16,8 @@ and [the app-cluster-pki module](../../terraform/modules/app-cluster-pki/README.
   `cert-manager`, created by Terraform (`kubernetes_secret_v1.issuer_ca`). Its name comes from
   `cluster_issuer_name`. `issuer_ca_name` only chooses which folder on maestro its data is read
   from.
+- **The aliases follow.** Every name in `cluster_issuer_aliases` (lab: `local-ca-issuer`) is a
+  ClusterIssuer with the same spec and the same Secret, so the swap covers them too.
 - **So a new `issuer_ca_name` updates the Secret in place.** Terraform rewrites `tls.crt` and
   `tls.key`. The ClusterIssuer points at the same Secret. Only its revocation list and
   certificate addresses (`http://pki.<domain>/crl/<issuer_ca_name>.crl` and `/certs/...`) change
@@ -174,16 +176,17 @@ test certificate signed by the old sub-CA.
 
 ### 1. List the certificates
 
-This lists every Certificate that uses `internal-ca`, with the sub-CA that signed what is in its
-Secret now. It includes those that cert-manager created from Ingress annotations. Other issuers
-are left out, such as the self-signed one the trust-manager chart uses for its webhook.
+This lists every Certificate that uses `internal-ca` or one of its aliases (lab: `local-ca-issuer`),
+with the sub-CA that signed what is in its Secret now. It includes those that cert-manager created
+from Ingress annotations. Other issuers are left out, such as the self-signed one the trust-manager
+chart uses for its webhook.
 
 ```sh
 export KUBECONFIG=~/.kube/lab-app-cluster.yaml
 
 internal_ca_certs() {
   kubectl get certificates -A -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.spec.secretName} {.spec.issuerRef.kind}/{.spec.issuerRef.name}{"\n"}{end}' \
-    | awk '$4 == "ClusterIssuer/internal-ca"'
+    | awk '$4 == "ClusterIssuer/internal-ca" || $4 == "ClusterIssuer/local-ca-issuer"'
 }
 
 show_internal_ca_certs() {

@@ -39,6 +39,11 @@ inputs = {
   # serves and rebuilds daily (scripts/certificates/crl/).
   pki_base_url = "http://pki.lab.local"
 
+  # The same issuer under another name, for workloads that expect it (decided by the user,
+  # 2026-12-03): ClusterIssuer local-ca-issuer, signing with the same sub-CA, and the ClusterRole
+  # cert-manager-referencer:local-ca-issuer, which the workload binds to its own ServiceAccount.
+  cluster_issuer_aliases = ["local-ca-issuer"]
+
   # Defaults, shown for reference:
   #   kubeconfig_path      = "~/.kube/lab-app-cluster.yaml"
   #   cluster_issuer_name  = "internal-ca"
