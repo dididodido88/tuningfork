@@ -351,3 +351,49 @@ Each node must show `262144`, and the file must hold both lines. The first run m
 
 **Paste back:** the lint result, the first run's changed lines and recap, the second recap, and the
 last command's output.
+
+---
+
+## 2026-12-04: Gateway API on the app cluster, step 0: what RKE2's Traefik chart offers (read-only)
+
+**Why:** you decided to move the app cluster from Ingress to Gateway API. The CRDs are already
+installed (bundle v1.6.1, `BackendTLSPolicy` at `v1`), but there's no GatewayClass, so Traefik's
+Gateway provider is off. It's turned on through the `rke2-traefik` chart values that
+`rancher-config` sets (`chart_values` on the app cluster). Before I write that change, I need the
+exact values this chart version takes for the Gateway provider, the GatewayClass, the Gateway and
+the entry point ports, instead of guessing them. Nothing here changes the cluster.
+
+Run on maestro, with the app cluster's admin kubeconfig:
+
+```sh
+export KUBECONFIG=~/.kube/lab-app-cluster.yaml
+
+# 1. The chart and the values RKE2 and Rancher pass to it
+kubectl -n kube-system get helmchart rke2-traefik -o jsonpath='{.spec.version}{"\n"}{.spec.valuesContent}{"\n"}'
+kubectl -n kube-system get helmchartconfig -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{.spec.valuesContent}{"\n"}{end}'
+
+# 2. The chart's own options (RKE2 embeds the chart in the HelmChart object)
+mkdir -p -m 700 /root/traefik-chart && cd /root/traefik-chart
+kubectl -n kube-system get helmchart rke2-traefik -o jsonpath='{.spec.chartContent}' | base64 -d > chart.tgz
+tar -xzOf chart.tgz --wildcards '*/Chart.yaml' | grep -E '^(version|appVersion):'
+tar -xzOf chart.tgz --wildcards '*/values.yaml' > values.yaml
+grep -n -E '^(gateway|gatewayClass|providers|ports|experimental):' values.yaml
+for k in gateway gatewayClass experimental; do
+  echo "== $k"; awk -v k="$k:" '$0==k{p=1;print;next} p&&/^[a-zA-Z]/{p=0} p' values.yaml | grep -vE '^\s*$'
+done
+echo "== providers.kubernetesGateway"
+awk '/^providers:/{p=1;next} p&&/^[a-zA-Z]/{p=0} p' values.yaml | awk '/^  kubernetesGateway:/{q=1;print;next} q&&/^  [a-zA-Z]/{q=0} q'
+echo "== ports (without comments)"
+awk '/^ports:/{p=1;next} p&&/^[a-zA-Z]/{p=0} p' values.yaml | grep -vE '^\s*#|^\s*$' | head -60
+
+# 3. Traefik's running arguments and ports
+kubectl -n kube-system get ds rke2-traefik -o jsonpath='{range .spec.template.spec.containers[0].args[*]}{@}{"\n"}{end}'
+kubectl -n kube-system get ds rke2-traefik -o jsonpath='{range .spec.template.spec.containers[0].ports[*]}{.name} {.containerPort} host {.hostPort}{"\n"}{end}'
+
+# 4. How the workload's Ingress is set up today (annotations, TLS, rules)
+kubectl -n crgs get ingress ingress -o jsonpath='{.metadata.annotations}{"\n"}{.spec}{"\n"}'
+```
+
+If step 2 says `chartContent` is empty, paste that line: RKE2 then references the chart another way.
+
+**Paste back:** everything above. `/root/traefik-chart` can stay until the Gateway phase is done.
