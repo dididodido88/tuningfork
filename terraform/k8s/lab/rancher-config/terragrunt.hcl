@@ -67,6 +67,11 @@ inputs = {
   # Traefik's default certificate on the app cluster (443 behind lb-app): certificate_dir/app/.
   app_cluster_certificate_name = "app"
 
+  # Gateway API on the app cluster (decided by the user 2026-12-04, replacing Ingress over time):
+  # Traefik's Gateway provider and the shared Gateway kube-system/app-gateway, HTTPS on 443 with
+  # the certificate above. HTTPRoutes from any namespace attach to its listener websecure.
+  app_cluster_gateway_enabled = true
+
   # Defaults, shown for reference:
   #   rancher_hostname     = "rancher.lab.local"
   #   ad_servers           = ["lab.local"]

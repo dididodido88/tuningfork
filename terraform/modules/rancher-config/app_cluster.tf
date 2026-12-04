@@ -6,6 +6,35 @@
 
 locals {
   app_cluster_hostname = coalesce(var.app_cluster_hostname, "${var.app_cluster_name}.${var.dns_domain}")
+
+  # Values for RKE2's rke2-traefik chart (40.1.x, Traefik 3.7), each part only when its setting is
+  # on (merge() skips the nulls). Rancher writes them into the HelmChartConfig kube-system/rke2-traefik.
+  #   - tlsStore: the application cluster's certificate as Traefik's default (app_cluster_certificate_name).
+  #   - Gateway API (app_cluster_gateway_enabled, decided by the user 2026-12-04): Traefik's
+  #     kubernetesGateway provider, the chart's GatewayClass and one shared Gateway in kube-system.
+  #     Its listener websecure (port 8443, Traefik's websecure entry point behind 443) terminates
+  #     HTTPS with the same certificate and takes HTTPRoutes from every namespace. The chart's
+  #     listener web (8000) stays as the chart sets it, open to kube-system's routes only. The
+  #     Ingress provider stays on, so Ingresses keep working during the move.
+  app_traefik_values = merge(
+    var.app_cluster_certificate_name == null ? null : {
+      tlsStore = { default = { defaultCertificate = { secretName = "tls-default-certificate" } } }
+    },
+    var.app_cluster_gateway_enabled ? {
+      providers = { kubernetesGateway = { enabled = true } }
+      gateway = {
+        name = var.app_cluster_gateway_name
+        listeners = {
+          websecure = {
+            port            = 8443
+            protocol        = "HTTPS"
+            namespacePolicy = { from = "All" }
+            certificateRefs = [{ name = "tls-default-certificate" }]
+          }
+        }
+      }
+    } : null,
+  )
 }
 
 # Harbor login for the nodes: Rancher writes it into each node's registries.yaml. The project
@@ -57,13 +86,11 @@ resource "rancher2_cluster_v2" "app" {
       "tls-san"      = distinct(concat([local.app_cluster_hostname], var.app_cluster_tls_sans))
     })
 
-    # Traefik's default certificate: the application cluster's own (app_cluster_certificate_name),
-    # from the secret below. Rancher passes these values to the rke2-traefik chart, as the
-    # rancher-server unit's HelmChartConfig does on the Rancher cluster.
-    chart_values = var.app_cluster_certificate_name == null ? null : yamlencode({
-      "rke2-traefik" = {
-        tlsStore = { default = { defaultCertificate = { secretName = "tls-default-certificate" } } }
-      }
+    # Traefik's default certificate (the secret below) and Gateway API: local.app_traefik_values.
+    # Rancher passes these values to the rke2-traefik chart, as the rancher-server unit's
+    # HelmChartConfig does on the Rancher cluster.
+    chart_values = length(local.app_traefik_values) == 0 ? null : yamlencode({
+      "rke2-traefik" = local.app_traefik_values
     })
 
     etcd {
@@ -87,6 +114,13 @@ resource "rancher2_cluster_v2" "app" {
         hostname                = local.registry
         auth_config_secret_name = rancher2_secret_v2.app_registry_auth[0].name
       }
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.app_cluster_gateway_enabled || var.app_cluster_certificate_name != null
+      error_message = "app_cluster_gateway_enabled needs app_cluster_certificate_name: the Gateway's HTTPS listener uses its secret, kube-system/tls-default-certificate."
     }
   }
 

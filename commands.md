@@ -352,48 +352,91 @@ Each node must show `262144`, and the file must hold both lines. The first run m
 **Paste back:** the lint result, the first run's changed lines and recap, the second recap, and the
 last command's output.
 
+
 ---
 
-## 2026-12-04: Gateway API on the app cluster, step 0: what RKE2's Traefik chart offers (read-only)
+## 2026-12-04: Gateway API on the app cluster, phase 1: Traefik's Gateway provider and a shared Gateway
 
-**Why:** you decided to move the app cluster from Ingress to Gateway API. The CRDs are already
-installed (bundle v1.6.1, `BackendTLSPolicy` at `v1`), but there's no GatewayClass, so Traefik's
-Gateway provider is off. It's turned on through the `rke2-traefik` chart values that
-`rancher-config` sets (`chart_values` on the app cluster). Before I write that change, I need the
-exact values this chart version takes for the Gateway provider, the GatewayClass, the Gateway and
-the entry point ports, instead of guessing them. Nothing here changes the cluster.
+**Why:** step 0 showed what RKE2's chart (40.1.013, Traefik 3.7) offers: `providers.kubernetesGateway`
+is off, and its `gateway` values create a Gateway in Traefik's namespace with a `web` listener on
+8000 and an optional `websecure` listener on 8443, which needs `certificateRefs`. `rancher-config`
+now sets, through the same `chart_values` that already holds the `tlsStore`
+(`app_cluster_gateway_enabled = true` in the lab unit):
 
-Run on maestro, with the app cluster's admin kubeconfig:
+- `providers.kubernetesGateway.enabled: true`. The Ingress and CRD providers stay on, so the
+  `crgs` Ingress and the `proxy-backend` ServersTransport keep working.
+- the Gateway `kube-system/app-gateway`, listener `websecure`: port 8443 (Traefik's `websecure`, hostPort
+  443 behind lb-app), HTTPS, certificate `tls-default-certificate`, routes from every namespace.
+
+Nothing moves to Gateway API yet: no HTTPRoute exists, so traffic is unchanged.
+
+### 1. Check the chart renders these values the way I wrote them
 
 ```sh
-export KUBECONFIG=~/.kube/lab-app-cluster.yaml
-
-# 1. The chart and the values RKE2 and Rancher pass to it
-kubectl -n kube-system get helmchart rke2-traefik -o jsonpath='{.spec.version}{"\n"}{.spec.valuesContent}{"\n"}'
-kubectl -n kube-system get helmchartconfig -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{.spec.valuesContent}{"\n"}{end}'
-
-# 2. The chart's own options (RKE2 embeds the chart in the HelmChart object)
-mkdir -p -m 700 /root/traefik-chart && cd /root/traefik-chart
-kubectl -n kube-system get helmchart rke2-traefik -o jsonpath='{.spec.chartContent}' | base64 -d > chart.tgz
-tar -xzOf chart.tgz --wildcards '*/Chart.yaml' | grep -E '^(version|appVersion):'
-tar -xzOf chart.tgz --wildcards '*/values.yaml' > values.yaml
-grep -n -E '^(gateway|gatewayClass|providers|ports|experimental):' values.yaml
-for k in gateway gatewayClass experimental; do
-  echo "== $k"; awk -v k="$k:" '$0==k{p=1;print;next} p&&/^[a-zA-Z]/{p=0} p' values.yaml | grep -vE '^\s*$'
-done
-echo "== providers.kubernetesGateway"
-awk '/^providers:/{p=1;next} p&&/^[a-zA-Z]/{p=0} p' values.yaml | awk '/^  kubernetesGateway:/{q=1;print;next} q&&/^  [a-zA-Z]/{q=0} q'
-echo "== ports (without comments)"
-awk '/^ports:/{p=1;next} p&&/^[a-zA-Z]/{p=0} p' values.yaml | grep -vE '^\s*#|^\s*$' | head -60
-
-# 3. Traefik's running arguments and ports
-kubectl -n kube-system get ds rke2-traefik -o jsonpath='{range .spec.template.spec.containers[0].args[*]}{@}{"\n"}{end}'
-kubectl -n kube-system get ds rke2-traefik -o jsonpath='{range .spec.template.spec.containers[0].ports[*]}{.name} {.containerPort} host {.hostPort}{"\n"}{end}'
-
-# 4. How the workload's Ingress is set up today (annotations, TLS, rules)
-kubectl -n crgs get ingress ingress -o jsonpath='{.metadata.annotations}{"\n"}{.spec}{"\n"}'
+cd /root/traefik-chart
+tar -tzf chart.tgz | grep -i gateway
+tar -xzOf chart.tgz --wildcards '*/templates/gateway.yaml' | grep -vE '^\s*$'
+sed -n 197,215p values.yaml
 ```
 
-If step 2 says `chartContent` is empty, paste that line: RKE2 then references the chart another way.
+The values in `terraform/modules/rancher-config/app_cluster.tf` assume three things. In the Gateway
+template, `namespacePolicy` is written whole (`toYaml`) under `allowedRoutes.namespaces`, so
+`{from: All}` becomes `from: All`. `certificateRefs` is written whole under `tls`. And `gateway.name`
+becomes the Gateway's `metadata.name`. **If any of these doesn't hold, or you're not sure, stop here
+and paste the output.**
 
-**Paste back:** everything above. `/root/traefik-chart` can stay until the Gateway phase is done.
+### 2. Plan: only the cluster's chart values change
+
+With the unit's usual `TF_VAR_*` passwords exported (the loop in the unit's header):
+
+```sh
+cd /srv/tuningfork && git pull
+cd terraform/k8s/lab/rancher-config
+terraform fmt -check -recursive /srv/tuningfork/terraform/modules/rancher-config && echo FMT-OK
+terragrunt plan -no-color 2>&1 | grep -E '^ *[-+~] |# |Plan:|kubernetesGateway|app-gateway|Error'
+```
+
+Expect `~ rancher2_cluster_v2.app[0]` updated in place, with only `chart_values` changing (the new
+lines `providers`, `gateway`, `listeners`, `websecure`), and `Plan: 0 to add, 1 to change, 0 to destroy`.
+Stop and paste if anything else is in the plan.
+
+### 3. Apply, and wait for Traefik to roll
+
+```sh
+terragrunt apply
+export KUBECONFIG=~/.kube/lab-app-cluster.yaml
+kubectl -n kube-system get helmchartconfig rke2-traefik -o jsonpath='{.spec.valuesContent}{"\n"}'
+kubectl -n kube-system get pods | grep helm-install-rke2-traefik
+kubectl -n kube-system rollout status ds/rke2-traefik --timeout=10m
+kubectl -n kube-system get ds rke2-traefik -o jsonpath='{range .spec.template.spec.containers[0].args[*]}{@}{"\n"}{end}' | grep -i gateway
+```
+
+Rancher writes the values into the HelmChartConfig within a minute or two, as it did for the
+`tlsStore`. RKE2's helm-install job then upgrades the chart, and the DaemonSet restarts Traefik one
+node at a time. If the HelmChartConfig doesn't show `kubernetesGateway` after five minutes, or the
+helm-install pod fails, paste `kubectl -n kube-system logs <helm-install pod> | tail -30`.
+
+### 4. Check the Gateway, and that the Ingress still works
+
+```sh
+kubectl get gatewayclass
+kubectl -n kube-system get gateway
+kubectl -n kube-system get gateway app-gateway -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}{"\n"}{end}{range .status.listeners[*]}listener {.name}: {range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'
+curl -s -o /dev/null -w '%{http_code}\n' https://crgs.app.lab.local/
+for p in $(kubectl -n kube-system get pods -o name | grep 'rke2-traefik-[a-z0-9]*$'); do
+  kubectl -n kube-system logs $p --since=10m | grep -E 'ERR|WRN' | tail -3
+done
+```
+
+The GatewayClass must be `ACCEPTED True`. The Gateway must be `Accepted=True` and `Programmed=True`,
+and listener `websecure` `Accepted=True ResolvedRefs=True Programmed=True`. `ResolvedRefs=False`
+means Traefik can't read `tls-default-certificate`. The site must answer as before (not 500).
+
+### 5. Second plan
+
+```sh
+cd /srv/tuningfork/terraform/k8s/lab/rancher-config
+terragrunt plan -no-color 2>&1 | tail -3   # No changes.
+```
+
+**Paste back:** each step's output.

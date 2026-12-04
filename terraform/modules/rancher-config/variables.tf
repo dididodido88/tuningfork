@@ -266,3 +266,15 @@ variable "app_cluster_certificate_name" {
   type        = string
   default     = null
 }
+
+variable "app_cluster_gateway_enabled" {
+  description = "Gateway API on the application cluster: turns on RKE2 Traefik's kubernetesGateway provider and has its chart create a GatewayClass and one shared Gateway (app_cluster_gateway_name) in kube-system, with an HTTPS listener on 443 (Traefik's websecure entry point) using app_cluster_certificate_name's certificate and open to HTTPRoutes from every namespace. Ingresses keep working. Needs app_cluster_certificate_name."
+  type        = bool
+  default     = false
+}
+
+variable "app_cluster_gateway_name" {
+  description = "Name of the shared Gateway in kube-system on the application cluster: what an HTTPRoute's parentRefs name (namespace kube-system, sectionName websecure)."
+  type        = string
+  default     = "app-gateway"
+}

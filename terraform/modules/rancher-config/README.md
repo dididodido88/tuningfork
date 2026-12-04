@@ -136,6 +136,7 @@ Its settings follow the standalone cluster built by `roles/rke2_server`:
 | etcd snapshots | Every 6 hours, 28 kept |
 | Registry | `docker.io` mirrored to Harbor; nodes log in as `robot$k8s-pull`; images through Rancher's `systemDefaultRegistry` |
 | Ingress certificate | `app_cluster_certificate_name` (lab: `app`), from the certificate tree: Traefik's default certificate on 443 behind lb-app, through the `rke2-traefik` chart values and the secret `kube-system/tls-default-certificate`. Set once the first node has joined |
+| Gateway API | `app_cluster_gateway_enabled` (lab: on). Through the same chart values: Traefik's Gateway provider, the chart's GatewayClass and the shared Gateway `kube-system/<app_cluster_gateway_name>` (default `app-gateway`). Its listener `websecure` (443, Traefik's entry point `websecure` on 8443) terminates HTTPS with the certificate above and takes HTTPRoutes from every namespace (`parentRefs: [{name: app-gateway, namespace: kube-system, sectionName: websecure}]`). Ingresses keep working. A backend that serves HTTPS needs a `BackendTLSPolicy` naming a host name on its certificate and the CA `internal-ca-bundle` (trust-manager), because Traefik connects to pod IPs |
 
 The viewer group sees it read-only through the global role Cluster Viewer, with no extra binding.
 `terragrunt output -raw app_cluster_registration_command` prints the command a node runs to join as
