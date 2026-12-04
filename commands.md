@@ -324,3 +324,30 @@ Expect the socket owned by `root:sg-lab-k8s-users` with mode 660, `net.ipv4.ip_f
 
 **Paste back:** steps 1 and 2 output, step 3's plan, lsblk and findmnt, the recaps, and step 5's output.
 
+
+---
+
+## 2026-12-04: `vm.max_map_count = 262144` on the app cluster nodes
+
+**Why:** you asked for `vm.max_map_count = 262144` on the application RKE2 nodes. The
+`rke2_server` role has a new option, `rke2_sysctl` (`{name: value}`), written to the same
+`/etc/sysctl.d/90-rke2.conf` as `net.ipv4.ip_forward` and applied at once, so no reboot is needed.
+`ansible/playbooks/group_vars/rke2_app.yml` sets it for `rke2_app` in every environment. The Rancher
+cluster (`rke2_rancher`) doesn't get it. Only this task should change: the play runs one node
+at a time, and on nodes that have already joined, the join steps report no change.
+
+```sh
+cd /srv/tuningfork && git pull
+cd ansible
+yamllint . && ansible-lint && scripts/check-no-requirement-ids.sh
+ansible -i inventories/lab rke2_app -b -m ansible.builtin.command -a 'sysctl -n vm.max_map_count'   # before: 65530
+ansible-playbook -i inventories/lab playbooks/rke2_app.yml 2>&1 | grep -E "changed:|PLAY RECAP" -A4
+ansible-playbook -i inventories/lab playbooks/rke2_app.yml 2>&1 | tail -6   # changed=0
+ansible -i inventories/lab rke2_app -b -m ansible.builtin.shell -a 'sysctl -n vm.max_map_count; cat /etc/sysctl.d/90-rke2.conf'
+```
+
+Each node must show `262144`, and the file must hold both lines. The first run must show
+`changed` only for "Set the cluster's kernel parameters".
+
+**Paste back:** the lint result, the first run's changed lines and recap, the second recap, and the
+last command's output.

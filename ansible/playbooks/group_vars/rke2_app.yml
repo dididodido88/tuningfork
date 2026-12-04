@@ -1,0 +1,10 @@
+---
+# Application RKE2 cluster nodes, in every environment (per-environment settings:
+# inventories/<ENV>/group_vars/rke2_app.yml).
+#
+# Kernel parameters for the application workloads (roles/rke2_server, /etc/sysctl.d/90-rke2.conf).
+# vm.max_map_count: memory map areas a process may have. Search and database engines that
+# memory-map their files (Elasticsearch, OpenSearch) refuse to start below 262144; Rocky 9's
+# default is 65530.
+rke2_sysctl:
+  vm.max_map_count: 262144

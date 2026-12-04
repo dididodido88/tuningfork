@@ -75,6 +75,10 @@ rke2_required_mounts: [/var/lib/rancher, /var/lib/kubelet]
 # container_file_t for SELinux, so pods can read and write them, owned by root with this mode.
 rke2_container_paths: []
 rke2_container_paths_mode: "0755"
+# More kernel parameters for the cluster's workloads, as {name: value}, written to
+# /etc/sysctl.d/90-rke2.conf and applied at once (the app cluster: vm.max_map_count, in
+# playbooks/group_vars/rke2_app.yml). Removing an entry here doesn't remove it from the node.
+rke2_sysctl: {}
 # Stop and mask firewalld (RKE2's documented setup; see playbooks/group_vars/rke2_servers.yml).
 rke2_disable_firewalld: true
 rke2_packages: [container-selinux, tar]

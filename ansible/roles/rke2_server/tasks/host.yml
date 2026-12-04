@@ -33,6 +33,18 @@
     sysctl_set: true
     state: present
 
+# Kernel settings a cluster's workloads need (rke2_sysctl), in the same file, applied at once.
+- name: RKE2 | Set the cluster's kernel parameters
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value | string }}"
+    sysctl_file: /etc/sysctl.d/90-rke2.conf
+    sysctl_set: true
+    state: present
+  loop: "{{ rke2_sysctl | dict2items }}"
+  loop_control:
+    label: "{{ item.key }} = {{ item.value }}"
+
 # Canal creates cali* and flannel* interfaces; NetworkManager must not manage them.
 - name: RKE2 | Keep NetworkManager away from the Canal interfaces
   ansible.builtin.copy:

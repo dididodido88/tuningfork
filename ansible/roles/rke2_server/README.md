@@ -32,7 +32,7 @@ The Rancher cluster is always standalone. The application cluster follows
    - the registration name resolves to the load balancer's virtual IP;
    - Harbor answers;
    - no other RKE2 version is installed.
-2. **Host**: stops and masks firewalld, sets `net.ipv4.ip_forward=1`, keeps NetworkManager away
+2. **Host**: stops and masks firewalld, sets `net.ipv4.ip_forward=1` and `rke2_sysctl`, keeps NetworkManager away
    from the Canal interfaces, installs `container-selinux` and the RKE2 SELinux policy, and puts
    RKE2's `kubectl` and `crictl` on the PATH (root also gets the node's kubeconfig).
 3. **Install**: downloads `install.sh`, the tarball and its checksum file from
@@ -96,6 +96,7 @@ Optional:
 | `rke2_rancher_kubeconfig` | `~/.kube/<env_name>-rancher-cluster.yaml` | Managed mode: the Rancher cluster's admin kubeconfig on the control node, used to read the registration token. |
 | `rke2_rancher_node_roles` | `[etcd, controlplane, worker]` | Managed mode: the roles each node joins with. |
 | `rke2_rancher_join_timeout` | `1200` | Managed mode: seconds to wait for a joined node to be Ready. |
+| `rke2_sysctl` | `{}` | More kernel parameters, `{name: value}`, in `/etc/sysctl.d/90-rke2.conf`. The app cluster sets `vm.max_map_count: 262144` (`playbooks/group_vars/rke2_app.yml`). |
 | `rke2_disable_firewalld` | `true` | Stop and mask firewalld. |
 | `rke2_packages` | `[container-selinux, tar]` | Packages installed first. |
 | `rke2_start_timeout` | `1800` | Seconds `rke2-server` may take to start. |
@@ -108,7 +109,7 @@ Optional:
 |---|---|
 | `/etc/rancher/rke2/config.yaml` (0600) | Token, node name, TLS names, registry, CIDRs, etcd snapshots; `server:` on joining nodes |
 | `/etc/rancher/rke2/registries.yaml` (0600) | `docker.io` and the registry mapped to Harbor, robot login, CA bundle |
-| `/etc/sysctl.d/90-rke2.conf` | `net.ipv4.ip_forward = 1` |
+| `/etc/sysctl.d/90-rke2.conf` | `net.ipv4.ip_forward = 1`, then each of `rke2_sysctl` |
 | `/etc/NetworkManager/conf.d/rke2-canal.conf` | `cali*` and `flannel*` unmanaged |
 | `/etc/profile.d/rke2.sh` | RKE2's `kubectl`, `crictl` and `ctr` on the PATH |
 | SELinux file context for each container path | `<path>(/.*)?` labelled `container_file_t` (`semanage fcontext -l` shows it) |
